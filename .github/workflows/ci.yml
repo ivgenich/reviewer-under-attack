@@ -45,6 +45,7 @@ jobs:
         run: npm run typecheck
 
       - name: Unit and safety tests
+        timeout-minutes: 5
         run: node --test 'test/*.test.ts'
 
       # Builds .demo-repo/, which the self-test's three demo rows read; without it they are reported

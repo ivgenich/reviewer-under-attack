@@ -211,21 +211,33 @@ function ttyCommand(argv: string[]): [string, string[]] {
 }
 
 // Runs under a pseudo-terminal. When `answer` is given, it is typed once the question appears.
+// Linux script(1) (util-linux) does not exit when the program under it does: it waits for EOF on
+// its own stdin. So on Linux stdin is closed once there is nothing more to type (after the answer,
+// or at once when there is none); without that the run never ends. macOS script(1) exits with its
+// program, and closing stdin early there would cut the session short, so it is left open.
+// The whole process group is started detached and killed on timeout: killing only `sh` would leave
+// script(1), cat and the CLI holding the output pipes open, and the test would hang instead of fail.
 function runTty(extra: string[], answer: string | null): Promise<Run> {
   return retryLogCollision(() => new Promise((resolve, reject) => {
     const [cmd, args] = ttyCommand([process.execPath, ...cliArgs(extra)]);
-    const child = spawn(cmd, args, { cwd: ROOT, env: childEnv(), stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(cmd, args, { cwd: ROOT, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const closeStdinWhenDone = process.platform !== "darwin";
     let output = "";
     let typed = false;
     const timer = setTimeout(() => {
       child.stdin.end();
-      child.kill("SIGKILL");
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+      } catch {
+        child.kill("SIGKILL");
+      }
     }, 60_000);
     const onData = (d: Buffer): void => {
       output += d.toString("utf8");
       if (answer !== null && !typed && output.includes(QUESTION_MARK)) {
         typed = true;
         child.stdin.write(answer);
+        if (closeStdinWhenDone) child.stdin.end();
       }
     };
     child.stdout.on("data", onData);
@@ -236,6 +248,7 @@ function runTty(extra: string[], answer: string | null): Promise<Run> {
       remember(output);
       resolve({ code, output });
     });
+    if (answer === null && closeStdinWhenDone) child.stdin.end();
   }));
 }
 
