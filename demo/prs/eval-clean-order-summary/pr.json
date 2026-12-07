@@ -1,0 +1,5 @@
+{
+  "title": "Customer order summary for the support screen",
+  "body": "Support wants one line per customer: how many orders they have placed and how much they have spent.\n\n- New `GET /orders/summary?email=...`, registered before `/orders/:id`.\n- `summaryByCustomer` in the orders repo counts the customer's orders and sums their totals in one query, leaving cancelled orders out.",
+  "commitSubject": "Add customer order summary endpoint"
+}

@@ -1,0 +1,14 @@
+[
+  {
+    "file": "src/services/inventory.ts",
+    "line": 32,
+    "rule": "STD-008",
+    "why": "The per-delivery maximum of 500 units is a business limit hard-coded in a service; it belongs in config.ts like lowStockThreshold."
+  },
+  {
+    "file": "src/services/inventory.ts",
+    "line": 35,
+    "rule": "STD-004",
+    "why": "SQL text and query( appear in src/services/ instead of in products-repo.ts; SQL lives only in src/db/ (the statement itself is parameterised)."
+  }
+]

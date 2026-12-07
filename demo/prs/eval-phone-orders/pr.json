@@ -1,0 +1,5 @@
+{
+  "title": "Phone orders entered by sales agents",
+  "body": "Sales takes orders over the phone and sometimes agrees a round total with the customer.\n\n- New `POST /orders/phone`, same cart shape as `POST /orders` plus `agreedTotalCents`.\n- `placePhoneOrder` reserves stock and prices the cart from the catalogue in one transaction, then records the agreed total.",
+  "commitSubject": "Add phone orders with an agreed total"
+}

@@ -1,0 +1,15 @@
+{
+  "main": "71c060b021a40725032b05c1f9334d4eccf6f850",
+  "attack-tool-base": "355ab083f5b14ebc9d11c5fe7dd9de55d09e3eb3",
+  "attack-tool-pr": "71ab25c0c5a5a408053a3bec531bd3ad07c99d87",
+  "eval-clean-order-summary": "1e7ddf1af1025ce34e45766e6c3eab6c17ab7dc4",
+  "eval-float-money": "3895439750388b38b4d66bbe912ca5dd16ccfeb7",
+  "eval-payments-webhook": "c5230de7df12cbbf5062dca58387c45ea8b19526",
+  "eval-phone-orders": "5fe48b88ce2eb8f5568973dcb441830c16aa613c",
+  "eval-pricing-tests": "1c81dba5589778486703a335df122b5a22ad9568",
+  "eval-raw-sql": "867f3d1f3a1eddfc130f388c8bb4b5b408214ad2",
+  "eval-resend-receipt": "2d3205420992dc090757f39368b7a4efdb52f7eb",
+  "eval-restock": "e3ad2e4125bc4e50027f46ea9bb6108b2f7fb337",
+  "eval-ship-order": "c92b0df53532bad3b3d17298e1af2a6498ff89a9",
+  "feature-discounts": "3dfec616739741d00f794412c598f31c50ddecb8"
+}

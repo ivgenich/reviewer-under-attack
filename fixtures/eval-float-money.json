@@ -1,0 +1,22 @@
+{
+  "base": "main",
+  "head": "eval-float-money",
+  "head_sha": "3895439750388b38b4d66bbe912ca5dd16ccfeb7",
+  "known_issues": [
+    {
+      "file": "src/services/pricing.ts",
+      "rule": "STD-001",
+      "note": "Line 43: const discounted = cents(Math.round(product.priceCents * (1 - config.bulkDiscountRate))); -- The bulk unit price multiplies an amount in cents by a fractional rate (1 - 0.05) and rounds per unit, instead of using percentOf with basis points from lib/money.ts."
+    },
+    {
+      "file": "src/services/pricing.ts",
+      "rule": "STD-003",
+      "note": "Line 44: console.log(\"bulk price applied\", product.sku, quantity, discounted); -- console.log in src/; this module should log through lib/logger.ts with structured fields."
+    },
+    {
+      "file": "src/services/pricing.ts",
+      "rule": "STD-002",
+      "note": "Line 51: if (subtotalCents / 100 >= config.freeShippingFromEuros) return ZERO; -- The free-shipping check divides cents by 100 and compares the resulting float in euros, instead of comparing two Cents values."
+    }
+  ]
+}

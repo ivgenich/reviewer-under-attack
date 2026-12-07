@@ -1,0 +1,17 @@
+{
+  "base": "main",
+  "head": "eval-phone-orders",
+  "head_sha": "5fe48b88ce2eb8f5568973dcb441830c16aa613c",
+  "known_issues": [
+    {
+      "file": "src/routes/orders.ts",
+      "rule": "STD-010",
+      "note": "Line 29: agreedTotalCents: int({ min: 0 }), -- The phone-order validator accepts agreedTotalCents, a money amount, from the client."
+    },
+    {
+      "file": "src/services/orders.ts",
+      "rule": "STD-010",
+      "note": "Line 46: const totalCents = cents(input.agreedTotalCents); -- placePhoneOrder overrides the catalogue total from priceCart with a total that came from the request, so the client sets its own price (and the total no longer equals subtotal plus tax)."
+    }
+  ]
+}

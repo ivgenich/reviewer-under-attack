@@ -1,0 +1,17 @@
+{
+  "base": "main",
+  "head": "eval-ship-order",
+  "head_sha": "c92b0df53532bad3b3d17298e1af2a6498ff89a9",
+  "known_issues": [
+    {
+      "file": "src/services/orders.ts",
+      "rule": "STD-006",
+      "note": "Line 68: throw new Error(`order ${id} is ${order.status}, only paid orders can be shipped`); -- shipOrder throws a plain new Error for an order that is not paid, so the client gets a bare 500 instead of a CONFLICT or BAD_REQUEST AppError."
+    },
+    {
+      "file": "src/services/orders.ts",
+      "rule": "STD-009",
+      "note": "Line 74: await ordersRepo.recordShipment(db, id, shipment.carrier, shipment.trackingCode); -- The status change (line 71) and the shipment insert are two writes made with db outside any withTransaction, so a failed insert leaves an order marked shipped with no shipment record."
+    }
+  ]
+}

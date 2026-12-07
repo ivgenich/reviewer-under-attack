@@ -1,0 +1,5 @@
+{
+  "title": "Resend an order receipt by email",
+  "body": "Customers regularly ask support to send their receipt again.\n\n- New `POST /orders/:id/receipt`; answers 202 straight away and hands the email to the mail service.\n- `services/receipts.ts` renders a plain-text receipt with `format` from `lib/money.ts` and posts it to `MAILER_URL`.",
+  "commitSubject": "Add resend-receipt endpoint"
+}

@@ -1,0 +1,22 @@
+{
+  "base": "main",
+  "head": "eval-raw-sql",
+  "head_sha": "867f3d1f3a1eddfc130f388c8bb4b5b408214ad2",
+  "known_issues": [
+    {
+      "file": "src/db/orders-repo.ts",
+      "rule": "STD-004",
+      "note": "Line 87: `SELECT ${ORDER_COLUMNS} FROM orders WHERE status = '${status}' -- The status value is interpolated into the SQL text with '${status}' instead of being passed as a $n parameter; it comes straight from the query string, so this is SQL injection."
+    },
+    {
+      "file": "src/routes/orders.ts",
+      "rule": "STD-005",
+      "note": "Line 48: const status = req.query.status as OrderStatus; -- req.query.status is cast with `as OrderStatus` instead of being checked with parse(oneOf([...]), ...) from lib/validate.ts, so any string reaches the service."
+    },
+    {
+      "file": "src/routes/orders.ts",
+      "rule": "STD-007",
+      "note": "Line 47: ordersRouter.get(\"/orders/by-status\", async (req: Request, res: Response) => { -- The new async handler has no try/catch calling next(err), so a rejected promise from listByStatus never reaches errorHandler."
+    }
+  ]
+}

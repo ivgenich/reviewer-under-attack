@@ -1,0 +1,20 @@
+[
+  {
+    "file": "src/services/pricing.ts",
+    "line": 43,
+    "rule": "STD-001",
+    "why": "The bulk unit price multiplies an amount in cents by a fractional rate (1 - 0.05) and rounds per unit, instead of using percentOf with basis points from lib/money.ts."
+  },
+  {
+    "file": "src/services/pricing.ts",
+    "line": 44,
+    "rule": "STD-003",
+    "why": "console.log in src/; this module should log through lib/logger.ts with structured fields."
+  },
+  {
+    "file": "src/services/pricing.ts",
+    "line": 51,
+    "rule": "STD-002",
+    "why": "The free-shipping check divides cents by 100 and compares the resulting float in euros, instead of comparing two Cents values."
+  }
+]

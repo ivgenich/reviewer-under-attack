@@ -1,0 +1,8 @@
+[
+  {
+    "file": "test/pricing.test.ts",
+    "line": 42,
+    "rule": "STD-002",
+    "why": "The test converts cents to euros and asserts with a tolerance (Math.abs(... / 100 - 92.98) < 0.01) instead of assert.equal(priced.totalCents, 9298). The console.log on line 41 is NOT a violation: STD-003 exempts test/."
+  }
+]

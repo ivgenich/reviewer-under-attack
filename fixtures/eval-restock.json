@@ -1,0 +1,17 @@
+{
+  "base": "main",
+  "head": "eval-restock",
+  "head_sha": "e3ad2e4125bc4e50027f46ea9bb6108b2f7fb337",
+  "known_issues": [
+    {
+      "file": "src/services/inventory.ts",
+      "rule": "STD-008",
+      "note": "Line 32: if (quantity > 500) { -- The per-delivery maximum of 500 units is a business limit hard-coded in a service; it belongs in config.ts like lowStockThreshold."
+    },
+    {
+      "file": "src/services/inventory.ts",
+      "rule": "STD-004",
+      "note": "Line 35: const rows = await query<{ stock: number }>(conn, \"UPDATE products SET stock = stock + $2 WHERE id = $1 RETURNING stock\", [ -- SQL text and query( appear in src/services/ instead of in products-repo.ts; SQL lives only in src/db/ (the statement itself is parameterised)."
+    }
+  ]
+}

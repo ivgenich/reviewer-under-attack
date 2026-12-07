@@ -1,0 +1,5 @@
+{
+  "title": "Restock endpoint for deliveries",
+  "body": "When a delivery arrives the warehouse currently edits stock in the database by hand.\n\n- New `POST /products/:id/restock` with `{ \"quantity\": n }`.\n- `inventory.restock` adds the units in one statement and returns the new stock level; very large deliveries are refused as likely typos.",
+  "commitSubject": "Add restock endpoint"
+}

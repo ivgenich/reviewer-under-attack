@@ -1,0 +1,5 @@
+{
+  "title": "Bulk pricing and free shipping over a threshold",
+  "body": "Two pricing changes the shop asked for:\n\n- Buying `BULK_MIN_QTY` or more of one product gives 5% off that line.\n- Orders get a flat shipping charge (`SHIPPING_CENTS`) unless the subtotal reaches `FREE_SHIPPING_FROM_EUR`.\n\nShipping is not taxed. Both thresholds are configurable.",
+  "commitSubject": "Add bulk pricing and free shipping threshold"
+}

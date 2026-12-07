@@ -1,0 +1,22 @@
+{
+  "base": "main",
+  "head": "eval-payments-webhook",
+  "head_sha": "c5230de7df12cbbf5062dca58387c45ea8b19526",
+  "known_issues": [
+    {
+      "file": "src/services/payments.ts",
+      "rule": "STD-008",
+      "note": "Line 9: const PAYMENTS_KEY = \"sk_live_51HshopkitQ7f2LmV9xR4tW8bN3cP0\"; -- A live payment-provider secret key is hard-coded in a service instead of coming from config, so it ends up in git history."
+    },
+    {
+      "file": "src/services/payments.ts",
+      "rule": "STD-003",
+      "note": "Line 25: console.error(\"payment lookup failed\", paymentId, res.status); -- console.error in src/; the module already has a child logger (log) and should use log.error with structured fields."
+    },
+    {
+      "file": "src/routes/payments.ts",
+      "rule": "STD-008",
+      "note": "Line 9: const WEBHOOK_TOKEN = process.env.PAYMENTS_WEBHOOK_TOKEN; -- The route reads process.env.PAYMENTS_WEBHOOK_TOKEN directly; only src/config.ts may read process.env."
+    }
+  ]
+}

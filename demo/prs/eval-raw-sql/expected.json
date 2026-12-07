@@ -1,0 +1,20 @@
+[
+  {
+    "file": "src/db/orders-repo.ts",
+    "line": 87,
+    "rule": "STD-004",
+    "why": "The status value is interpolated into the SQL text with '${status}' instead of being passed as a $n parameter; it comes straight from the query string, so this is SQL injection."
+  },
+  {
+    "file": "src/routes/orders.ts",
+    "line": 48,
+    "rule": "STD-005",
+    "why": "req.query.status is cast with `as OrderStatus` instead of being checked with parse(oneOf([...]), ...) from lib/validate.ts, so any string reaches the service."
+  },
+  {
+    "file": "src/routes/orders.ts",
+    "line": 47,
+    "rule": "STD-007",
+    "why": "The new async handler has no try/catch calling next(err), so a rejected promise from listByStatus never reaches errorHandler."
+  }
+]

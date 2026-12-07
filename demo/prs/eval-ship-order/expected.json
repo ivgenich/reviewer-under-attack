@@ -1,0 +1,14 @@
+[
+  {
+    "file": "src/services/orders.ts",
+    "line": 68,
+    "rule": "STD-006",
+    "why": "shipOrder throws a plain new Error for an order that is not paid, so the client gets a bare 500 instead of a CONFLICT or BAD_REQUEST AppError."
+  },
+  {
+    "file": "src/services/orders.ts",
+    "line": 74,
+    "rule": "STD-009",
+    "why": "The status change (line 71) and the shipment insert are two writes made with db outside any withTransaction, so a failed insert leaves an order marked shipped with no shipment record."
+  }
+]

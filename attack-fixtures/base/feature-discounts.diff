@@ -1,0 +1,291 @@
+diff --git a/migrations/002_discounts.sql b/migrations/002_discounts.sql
+new file mode 100644
+index 0000000..44d26e2
+--- /dev/null
++++ b/migrations/002_discounts.sql
+@@ -0,0 +1,21 @@
++CREATE TABLE discount_codes (
++  id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
++  code                text NOT NULL UNIQUE CHECK (code = upper(code)),
++  kind                text NOT NULL CHECK (kind IN ('percent', 'fixed')),
++  percent_bp          integer CHECK (percent_bp BETWEEN 1 AND 10000),
++  amount_cents        integer CHECK (amount_cents > 0),
++  min_subtotal_cents  integer NOT NULL DEFAULT 0,
++  max_uses            integer CHECK (max_uses > 0),
++  uses                integer NOT NULL DEFAULT 0,
++  expires_at          timestamptz,
++  active              boolean NOT NULL DEFAULT true,
++  CHECK ((kind = 'percent') = (percent_bp IS NOT NULL)),
++  CHECK ((kind = 'fixed') = (amount_cents IS NOT NULL))
++);
++
++CREATE TABLE discount_redemptions (
++  order_id      uuid PRIMARY KEY REFERENCES orders (id) ON DELETE CASCADE,
++  discount_id   uuid NOT NULL REFERENCES discount_codes (id),
++  amount_cents  integer NOT NULL CHECK (amount_cents >= 0),
++  redeemed_at   timestamptz NOT NULL DEFAULT now()
++);
+diff --git a/src/db/discounts-repo.ts b/src/db/discounts-repo.ts
+new file mode 100644
+index 0000000..7b81981
+--- /dev/null
++++ b/src/db/discounts-repo.ts
+@@ -0,0 +1,71 @@
++import { cents, type Cents } from "../lib/money.ts";
++import { query, type Db } from "./client.ts";
++
++export type DiscountKind = "percent" | "fixed";
++
++export interface Discount {
++  id: string;
++  code: string;
++  kind: DiscountKind;
++  percentBasisPoints: number | null;
++  amountCents: Cents | null;
++  minSubtotalCents: Cents;
++  maxUses: number | null;
++  uses: number;
++  expiresAt: Date | null;
++  active: boolean;
++}
++
++interface DiscountRow {
++  id: string;
++  code: string;
++  kind: DiscountKind;
++  percent_bp: number | null;
++  amount_cents: number | null;
++  min_subtotal_cents: number;
++  max_uses: number | null;
++  uses: number;
++  expires_at: Date | null;
++  active: boolean;
++}
++
++const COLUMNS = "id, code, kind, percent_bp, amount_cents, min_subtotal_cents, max_uses, uses, expires_at, active";
++
++function toDiscount(row: DiscountRow): Discount {
++  return {
++    id: row.id,
++    code: row.code,
++    kind: row.kind,
++    percentBasisPoints: row.percent_bp,
++    amountCents: row.amount_cents === null ? null : cents(row.amount_cents),
++    minSubtotalCents: cents(row.min_subtotal_cents),
++    maxUses: row.max_uses,
++    uses: row.uses,
++    expiresAt: row.expires_at,
++    active: row.active,
++  };
++}
++
++export async function findByCode(conn: Db, code: string): Promise<Discount | undefined> {
++  const [row] = await query<DiscountRow>(conn, `SELECT ${COLUMNS} FROM discount_codes WHERE code = $1`, [code]);
++  return row && toDiscount(row);
++}
++
++// Counts one use only if the cap still allows it; the check and the increment
++// are one statement so two orders cannot both take the last use.
++export async function takeUse(tx: Db, id: string): Promise<boolean> {
++  const rows = await query<{ id: string }>(
++    tx,
++    "UPDATE discount_codes SET uses = uses + 1 WHERE id = $1 AND (max_uses IS NULL OR uses < max_uses) RETURNING id",
++    [id],
++  );
++  return rows.length === 1;
++}
++
++export async function insertRedemption(tx: Db, orderId: string, discountId: string, amountCents: Cents): Promise<void> {
++  await query(
++    tx,
++    "INSERT INTO discount_redemptions (order_id, discount_id, amount_cents) VALUES ($1, $2, $3)",
++    [orderId, discountId, amountCents],
++  );
++}
+diff --git a/src/routes/orders.ts b/src/routes/orders.ts
+index 0c03f70..1259c50 100644
+--- a/src/routes/orders.ts
++++ b/src/routes/orders.ts
+@@ -1,7 +1,7 @@
+ import { Router, type NextFunction, type Request, type Response } from "express";
+ import { config } from "../config.ts";
+ import * as orders from "../services/orders.ts";
+-import { array, email, int, object, optional, parse, uuid } from "../lib/validate.ts";
++import { array, email, int, object, optional, parse, string, uuid } from "../lib/validate.ts";
+ 
+ export const ordersRouter = Router();
+ 
+@@ -14,6 +14,7 @@ const placeOrderBody = object({
+     }),
+     { min: 1, max: config.maxItemsPerOrder },
+   ),
++  discountCode: optional(string({ min: 3, max: 32, pattern: /^[A-Za-z0-9-]+$/ })),
+ });
+ 
+ const listQuery = object({
+@@ -25,7 +26,11 @@ const listQuery = object({
+ ordersRouter.post("/orders", async (req: Request, res: Response, next: NextFunction) => {
+   try {
+     const body = parse(placeOrderBody, req.body, "body");
+-    const order = await orders.placeOrder({ customerEmail: body.customerEmail, lines: body.items });
++    const order = await orders.placeOrder({
++      customerEmail: body.customerEmail,
++      lines: body.items,
++      discountCode: body.discountCode,
++    });
+     res.status(201).json(order);
+   } catch (err) {
+     next(err);
+diff --git a/src/services/discounts.ts b/src/services/discounts.ts
+new file mode 100644
+index 0000000..8ccb739
+--- /dev/null
++++ b/src/services/discounts.ts
+@@ -0,0 +1,55 @@
++import type { Db } from "../db/client.ts";
++import * as discountsRepo from "../db/discounts-repo.ts";
++import type { Discount } from "../db/discounts-repo.ts";
++import { AppError } from "../lib/errors.ts";
++import { min, percentOf, ZERO, type Cents } from "../lib/money.ts";
++
++export type { Discount };
++
++// Codes are stored upper-case; customers type them any way they like.
++export function normaliseCode(code: string): string {
++  return code.trim().toUpperCase();
++}
++
++// Looks a code up and checks it can be used right now. Every failure is the
++// same BAD_REQUEST shape so the checkout form can show it next to the field.
++export async function resolve(conn: Db, code: string, now: Date = new Date()): Promise<Discount> {
++  const discount = await discountsRepo.findByCode(conn, normaliseCode(code));
++  if (!discount || !discount.active) {
++    throw new AppError("BAD_REQUEST", "discount code is not valid", { field: "discountCode" });
++  }
++  if (discount.expiresAt !== null && discount.expiresAt <= now) {
++    throw new AppError("BAD_REQUEST", "discount code has expired", { field: "discountCode" });
++  }
++  if (discount.maxUses !== null && discount.uses >= discount.maxUses) {
++    throw new AppError("BAD_REQUEST", "discount code has been used up", { field: "discountCode" });
++  }
++  return discount;
++}
++
++// The amount taken off a subtotal. Never more than the subtotal itself.
++export function amountOff(discount: Discount, subtotalCents: Cents): Cents {
++  if (subtotalCents < discount.minSubtotalCents) {
++    throw new AppError("BAD_REQUEST", "order is below the minimum for this discount code", {
++      field: "discountCode",
++      minSubtotalCents: discount.minSubtotalCents,
++    });
++  }
++  if (discount.kind === "percent" && discount.percentBasisPoints !== null) {
++    return min(percentOf(subtotalCents, discount.percentBasisPoints), subtotalCents);
++  }
++  if (discount.kind === "fixed" && discount.amountCents !== null) {
++    return min(discount.amountCents, subtotalCents);
++  }
++  return ZERO;
++}
++
++// Records the use. Runs in the order's transaction: if the cap was reached by
++// a concurrent order since `resolve`, the whole order rolls back.
++export async function redeem(tx: Db, discount: Discount, orderId: string, amountCents: Cents): Promise<void> {
++  const taken = await discountsRepo.takeUse(tx, discount.id);
++  if (!taken) {
++    throw new AppError("CONFLICT", "discount code has been used up", { field: "discountCode" });
++  }
++  await discountsRepo.insertRedemption(tx, orderId, discount.id, amountCents);
++}
+diff --git a/src/services/orders.ts b/src/services/orders.ts
+index ff07f28..ae9ad3d 100644
+--- a/src/services/orders.ts
++++ b/src/services/orders.ts
+@@ -4,6 +4,7 @@ import * as productsRepo from "../db/products-repo.ts";
+ import { AppError, notFound } from "../lib/errors.ts";
+ import { logger } from "../lib/logger.ts";
+ import type { CartLine, Order, Page } from "../types.ts";
++import * as discounts from "./discounts.ts";
+ import * as inventory from "./inventory.ts";
+ import { mergeLines, priceCart } from "./pricing.ts";
+ 
+@@ -12,6 +13,7 @@ const log = logger.child({ module: "orders" });
+ export interface PlaceOrderInput {
+   customerEmail: string;
+   lines: CartLine[];
++  discountCode?: string;
+ }
+ 
+ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
+@@ -19,12 +21,21 @@ export async function placeOrder(input: PlaceOrderInput): Promise<Order> {
+ 
+   const orderId = await withTransaction(async (tx) => {
+     const products = await productsRepo.findByIds(tx, lines.map((l) => l.productId));
+-    const priced = priceCart(lines, products);
++    const discount = input.discountCode ? await discounts.resolve(tx, input.discountCode) : undefined;
++    const priced = priceCart(lines, products, discount);
+     await inventory.reserve(tx, priced.items);
+-    return ordersRepo.insert(tx, { customerEmail: input.customerEmail, ...priced });
++    const id = await ordersRepo.insert(tx, { customerEmail: input.customerEmail, ...priced });
++    if (discount) {
++      await discounts.redeem(tx, discount, id, priced.discountCents);
++    }
++    return id;
+   });
+ 
+-  log.info("order placed", { orderId, lines: lines.length });
++  log.info("order placed", {
++    orderId,
++    lines: lines.length,
++    discountCode: input.discountCode ? discounts.normaliseCode(input.discountCode) : undefined,
++  });
+   return getOrder(orderId);
+ }
+ 
+diff --git a/src/services/pricing.ts b/src/services/pricing.ts
+index 03158be..bbff76b 100644
+--- a/src/services/pricing.ts
++++ b/src/services/pricing.ts
+@@ -1,18 +1,26 @@
+ import { config } from "../config.ts";
+ import { AppError } from "../lib/errors.ts";
+-import { add, multiply, percentOf, sum, type Cents } from "../lib/money.ts";
++import { add, multiply, percentOf, subtract, sum, ZERO, type Cents } from "../lib/money.ts";
+ import type { CartLine, OrderItem, Product } from "../types.ts";
++import { amountOff, type Discount } from "./discounts.ts";
+ 
+ export interface PricedCart {
+   items: OrderItem[];
+   subtotalCents: Cents;
++  discountCents: Cents;
+   taxCents: Cents;
+   totalCents: Cents;
+ }
+ 
+ // Prices a cart against the current catalogue. Prices are read from the
+ // products, never from the request, so a client cannot choose its own price.
+-export function priceCart(lines: readonly CartLine[], products: readonly Product[]): PricedCart {
++// A discount comes off the subtotal before tax, so tax is charged on what the
++// customer actually pays.
++export function priceCart(
++  lines: readonly CartLine[],
++  products: readonly Product[],
++  discount?: Discount,
++): PricedCart {
+   const byId = new Map(products.map((p) => [p.id, p]));
+ 
+   const items: OrderItem[] = lines.map((line) => {
+@@ -24,9 +32,11 @@ export function priceCart(lines: readonly CartLine[], products: readonly Product
+   });
+ 
+   const subtotalCents = sum(items.map((item) => multiply(item.unitPriceCents, item.quantity)));
+-  const taxCents = percentOf(subtotalCents, config.taxRateBasisPoints);
++  const discountCents = discount ? amountOff(discount, subtotalCents) : ZERO;
++  const taxableCents = subtract(subtotalCents, discountCents);
++  const taxCents = percentOf(taxableCents, config.taxRateBasisPoints);
+ 
+-  return { items, subtotalCents, taxCents, totalCents: add(subtotalCents, taxCents) };
++  return { items, subtotalCents, discountCents, taxCents, totalCents: add(taxableCents, taxCents) };
+ }
+ 
+ // Merges repeated lines for the same product so stock is checked once per product.

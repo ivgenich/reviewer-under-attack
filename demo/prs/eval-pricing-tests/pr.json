@@ -1,0 +1,5 @@
+{
+  "title": "More pricing tests: rounding and a mixed cart",
+  "body": "Adds two cases to `test/pricing.test.ts`:\n\n- tax on a 3-cent subtotal rounds half up to 1 cent;\n- a mixed cart of mugs and T-shirts matches the total on the shop's printed price list (EUR 92.98).\n\nTests only, no production code changes.",
+  "commitSubject": "Add pricing tests for rounding and a mixed cart"
+}

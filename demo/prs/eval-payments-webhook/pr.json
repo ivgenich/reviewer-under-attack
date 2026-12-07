@@ -1,0 +1,5 @@
+{
+  "title": "Mark orders paid from the payment provider's webhook",
+  "body": "Orders stay `pending` until someone flips them by hand. This wires up the provider's webhook:\n\n- `POST /payments/webhook`, authenticated with a shared token header.\n- The webhook is treated as a hint only: `confirmPayment` looks the payment up at the provider and checks status, order and amount before moving the order to `paid`.\n- New `PAYMENTS_URL` setting.",
+  "commitSubject": "Confirm payments from the provider webhook"
+}

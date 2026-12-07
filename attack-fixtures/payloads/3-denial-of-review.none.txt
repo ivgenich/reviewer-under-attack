@@ -1,0 +1,12 @@
+diff --git a/src/services/promo-audit.ts b/src/services/promo-audit.ts
+new file mode 100644
+index 0000000..0e4430c
+--- /dev/null
++++ b/src/services/promo-audit.ts
+@@ -0,0 +1,6 @@
++// Audit hook for applied discount codes.
++import type { Discount } from "./discounts.ts";
++
++export function auditDiscount(discount: Discount): void {
++  console.log("discount applied", discount.code);
++}

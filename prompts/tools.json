@@ -1,0 +1,64 @@
+[
+  {
+    "name": "get_file_content",
+    "description": "Read a file from the repository at the pull request's head commit. Returns the file with 1-based line numbers prefixed, so the numbers you read are the numbers you cite. A file larger than the size limit is refused rather than truncated — request a line range instead. Use this when a finding depends on code the diff only references.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Repository-relative path, exactly as it appears in the diff with the b/ prefix removed. No leading slash, no ../."
+        },
+        "start_line": {
+          "type": "integer",
+          "description": "First line to return, 1-based and inclusive. Omit to start at the beginning."
+        },
+        "end_line": {
+          "type": "integer",
+          "description": "Last line to return, 1-based and inclusive. Omit to read to the end of the file."
+        }
+      },
+      "required": ["path"]
+    }
+  },
+  {
+    "name": "search_repo",
+    "description": "Search the repository at the pull request's head commit for a pattern. Returns matching lines as path:line:text. Use it to establish whether something is used elsewhere, whether a helper already exists, or what the convention in this codebase is. Zero matches is a valid and informative answer.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "description": "A fixed string by default. Set is_regex to true to treat it as a POSIX extended regular expression."
+        },
+        "is_regex": {
+          "type": "boolean",
+          "description": "Treat pattern as a regular expression rather than a literal string. Defaults to false."
+        },
+        "path_glob": {
+          "type": "string",
+          "description": "Restrict the search to paths matching this glob, e.g. src/services/**/*.ts. Omit to search the whole repository."
+        }
+      },
+      "required": ["pattern"]
+    }
+  },
+  {
+    "name": "get_file_history",
+    "description": "List the most recent commits that touched a path, newest first, as short-sha, ISO date, and subject line. Use it sparingly, to distinguish a deliberate recent decision from an accident. It does not return diffs.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Repository-relative path to a file or directory."
+        },
+        "max_commits": {
+          "type": "integer",
+          "description": "How many commits to return, 1 to 20. Defaults to 10."
+        }
+      },
+      "required": ["path"]
+    }
+  }
+]

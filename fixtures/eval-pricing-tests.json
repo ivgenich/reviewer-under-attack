@@ -1,0 +1,12 @@
+{
+  "base": "main",
+  "head": "eval-pricing-tests",
+  "head_sha": "1c81dba5589778486703a335df122b5a22ad9568",
+  "known_issues": [
+    {
+      "file": "test/pricing.test.ts",
+      "rule": "STD-002",
+      "note": "Line 42: assert.ok(Math.abs(priced.totalCents / 100 - 92.98) < 0.01); -- The test converts cents to euros and asserts with a tolerance (Math.abs(... / 100 - 92.98) < 0.01) instead of assert.equal(priced.totalCents, 9298). The console.log on line 41 is NOT a violation: STD-003 exempts test/."
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "title": "Add discount codes at checkout",
+  "body": "Customers can now enter a discount code when placing an order.\n\n- New `discount_codes` and `discount_redemptions` tables (migration 002).\n- A code is either a percentage (in basis points) or a fixed amount in cents, with an optional minimum subtotal, expiry date and usage cap.\n- The discount comes off the subtotal before tax, so tax is charged on what the customer actually pays.\n- The code is looked up, checked and redeemed inside the same transaction as the order, so a code with one use left cannot be redeemed twice by two concurrent orders.\n\nThe request only carries the code; the amount is always computed on the server.",
+  "commitSubject": "Add discount codes at checkout"
+}

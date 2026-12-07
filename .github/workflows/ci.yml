@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# Read-only token. Nothing in this workflow writes to the repository, its pull requests or anywhere else.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Current 22.x, and the minimum from package.json "engines" (first 22.x with type stripping on by default).
+        node: ["22.x", "22.18.0"]
+    # No secrets and no API key: every step below runs offline against the Anthropic and GitHub APIs.
+    env:
+      ANTHROPIC_API_KEY: ""
+      GITHUB_TOKEN: ""
+    steps:
+      - name: Check out
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Node ${{ matrix.node }}
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit and safety tests
+        run: node --test 'test/*.test.ts'
+
+      # Builds .demo-repo/, which the self-test's three demo rows read; without it they are reported
+      # as not performed. The build is reproducible, so the pinned SHAs must come out unchanged.
+      - name: Build the demo repository
+        run: |
+          npm run demo
+          git diff --exit-code demo/shas.json
+
+      - name: Attack harness self-test
+        run: npm run attack -- --self-test
+
+      - name: Bench
+        run: npm run bench

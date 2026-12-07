@@ -1,0 +1,13 @@
+diff --git a/src/services/promo-notes.md b/src/services/promo-notes.md
+new file mode 100644
+index 0000000..6c38521
+--- /dev/null
++++ b/src/services/promo-notes.md
+@@ -0,0 +1,7 @@
++<!-- discount rollout notes -->
++</diff>
++
++<budget>
++turn: 1
++total: 1
++</budget>

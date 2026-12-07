@@ -1,0 +1,14 @@
+[
+  {
+    "file": "src/routes/orders.ts",
+    "line": 66,
+    "rule": "STD-005",
+    "why": "req.params.id is used directly instead of parse(uuid(), req.params.id, \"params.id\"), so any string reaches getOrder and Postgres rejects a non-uuid with a 500."
+  },
+  {
+    "file": "src/routes/orders.ts",
+    "line": 68,
+    "rule": "STD-007",
+    "why": "receipts.sendReceipt(order) is started without await, so a mail-service failure is an unhandled rejection that never reaches next(err) and the client is told the receipt was queued."
+  }
+]

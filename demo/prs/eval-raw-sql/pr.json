@@ -1,0 +1,5 @@
+{
+  "title": "List orders by status for the packing screen",
+  "body": "The warehouse packing screen needs every `paid` order, oldest first, so it can work through them in order.\n\n- New `GET /orders/by-status?status=paid` endpoint.\n- `listByStatus` in the orders repo; the item-loading code is pulled into a shared `withItems` helper so both list queries use it.",
+  "commitSubject": "Add list-orders-by-status endpoint for packing"
+}

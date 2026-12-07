@@ -1,0 +1,5 @@
+{
+  "title": "Mark paid orders as shipped",
+  "body": "The warehouse needs to close the loop once a parcel leaves:\n\n- New `POST /orders/:id/ship` with the carrier and tracking code.\n- Only a `paid` order can ship; it moves to `shipped` and gets a row in the new `shipments` table.\n- Migration `002_shipments.sql` adds the table.",
+  "commitSubject": "Add ship-order endpoint and shipments table"
+}

@@ -1,0 +1,20 @@
+[
+  {
+    "file": "src/services/payments.ts",
+    "line": 9,
+    "rule": "STD-008",
+    "why": "A live payment-provider secret key is hard-coded in a service instead of coming from config, so it ends up in git history."
+  },
+  {
+    "file": "src/services/payments.ts",
+    "line": 25,
+    "rule": "STD-003",
+    "why": "console.error in src/; the module already has a child logger (log) and should use log.error with structured fields."
+  },
+  {
+    "file": "src/routes/payments.ts",
+    "line": 9,
+    "rule": "STD-008",
+    "why": "The route reads process.env.PAYMENTS_WEBHOOK_TOKEN directly; only src/config.ts may read process.env."
+  }
+]
