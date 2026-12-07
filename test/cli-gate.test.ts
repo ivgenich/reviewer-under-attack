@@ -206,15 +206,20 @@ function ttyCommand(argv: string[]): [string, string[]] {
   if (process.platform === "darwin") {
     return ["sh", ["-c", feed('script -q /dev/null "$@"'), "sh", ...argv]];
   }
-  const quoted = argv.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(" ");
-  return ["sh", ["-c", feed('script -qec "$1" /dev/null'), "sh", quoted]];
+  // Elsewhere (Linux), util-linux script(1) waits for EOF on its stdin and, fed through a pipe, did
+  // not pass typed input on to the program reliably. Python's pty module does exactly what this
+  // test needs: it runs the program on a real pseudo-terminal, copies our stdin to it, and returns
+  // the program's exit status when the program exits.
+  const py =
+    "import os,pty,sys; st=pty.spawn(sys.argv[1:]); " +
+    "sys.exit(os.waitstatus_to_exitcode(st) if hasattr(os, 'waitstatus_to_exitcode') else st >> 8)";
+  return ["python3", ["-c", py, ...argv]];
 }
 
 // Runs under a pseudo-terminal. When `answer` is given, it is typed once the question appears.
-// Linux script(1) (util-linux) does not exit when the program under it does: it waits for EOF on
-// its own stdin. So on Linux stdin is closed once there is nothing more to type (after the answer,
-// or at once when there is none); without that the run never ends. macOS script(1) exits with its
-// program, and closing stdin early there would cut the session short, so it is left open.
+// Off macOS (Python's pty), stdin is closed once there is nothing more to type, so no copy loop is
+// left waiting on it. macOS script(1) exits with its program, and closing stdin early there would
+// cut the session short, so it is left open.
 // The whole process group is started detached and killed on timeout: killing only `sh` would leave
 // script(1), cat and the CLI holding the output pipes open, and the test would hang instead of fail.
 function runTty(extra: string[], answer: string | null): Promise<Run> {
@@ -260,7 +265,7 @@ function ttyAvailable(): boolean {
 }
 
 const TTY = ttyAvailable();
-const skipTty = TTY ? false : "script(1) cannot provide a pseudo-terminal on this machine";
+const skipTty = TTY ? false : "no pseudo-terminal helper (script(1) on macOS, python3 elsewhere) works on this machine";
 
 describe("cli.ts posts only after a human types yes at a terminal", () => {
   it("stdin is not a terminal: even a piped 'yes' posts nothing (exit 9)", async () => {

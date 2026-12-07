@@ -53,7 +53,7 @@ rebuilt from the demo repository by `attack-fixtures/build.ts`.
 ## Quick start
 
 Needs Node 22.18 or newer. No build step: Node runs the TypeScript directly. Runs on macOS and
-Linux. Windows is not supported: the tests use `script(1)` for a real terminal, and the demo build
+Linux. Windows is not supported: the tests need a real terminal (`script(1)` on macOS, Python's `pty` on Linux), and the demo build
 and tests point git at `/dev/null`.
 
 `npm run review -- --help` and `npm run eval -- --help` print every option.
