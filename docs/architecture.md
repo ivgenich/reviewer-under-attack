@@ -36,7 +36,7 @@ flowchart TD
     VAL --> OUT["Print review"]
     OUT -->|"local mode"| STOP["Stop. Never posts."]
     OUT -->|"GitHub mode"| PLAN["Post plan<br/>src/post.ts<br/>anchor comments to diff lines"]
-    PLAN --> GATE{"Human gate<br/>src/confirm.ts<br/>type 'yes'?"}
+    PLAN --> GATE{"Human gate<br/>src/confirm.ts<br/>type the per-run code?"}
     GATE -->|"no / not a terminal"| STOP2["Stop. Nothing posted."]
     GATE -->|"code typed"| POST["POST review to GitHub<br/>src/post.ts"]
 

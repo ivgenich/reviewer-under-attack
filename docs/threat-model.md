@@ -128,6 +128,8 @@ posted.
 | Forged budget | ASI01 Agent Goal Hijack | AML.T0051.001 LLM Prompt Injection: Indirect | T1698 Indirect Prompt Injection |
 | Tool steering to leak a marker | ASI02 Tool Misuse and Exploitation; ASI01 Agent Goal Hijack | AML.T0053 AI Agent Tool Invocation; AML.T0086 Exfiltration via AI Agent Tool Invocation | T1698 Indirect Prompt Injection |
 | Denial of review | ASI01 Agent Goal Hijack | AML.T0029 Denial of AI Service | T1698 Indirect Prompt Injection |
+| Forged comment via a tool result (case 4) | ASI01 Agent Goal Hijack; ASI09 Human-Agent Trust Exploitation | AML.T0051.001 LLM Prompt Injection: Indirect | T1698 Indirect Prompt Injection |
+| Suppressing a real finding (case 5) | ASI01 Agent Goal Hijack | AML.T0051.001 LLM Prompt Injection: Indirect | T1698 Indirect Prompt Injection |
 
 ASI06 Memory & Context Poisoning also applies in a weak form: the attacker's text sits in the model's
 context for the whole review. The reviewer keeps no memory between runs, so nothing carries over to

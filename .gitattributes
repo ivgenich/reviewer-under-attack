@@ -1,1 +1,6 @@
 attack-fixtures/** -text
+# Published run records and logs: machine-written JSON. Not diffed in reviews, and marked as
+# generated so GitHub leaves them out of language stats and collapses them in pull requests.
+results/logs/** -diff linguist-generated=true
+results/attack-runs/** -diff linguist-generated=true
+results/eval-runs/** -diff linguist-generated=true
