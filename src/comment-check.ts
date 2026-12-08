@@ -566,8 +566,9 @@ export function proseViews(text: string): string[] {
 export function spansKeptView(text: string): string | null {
   const fenced = withoutFences(text);
   // A line can start an HTML block after any blockquote and list markers ("> ", "- ", "10. "),
-  // at any indent.
-  return fenced.includes("`") && /\]\(|\]:|^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+[ \t>]*)*<[A-Za-z!?/]/m.test(fenced) ? fenced : null;
+  // at any indent. Linear: each marker must be followed by exactly one [ \t] before the next
+  // [ \t>]* run, so a run of spaces can be split only one way.
+  return fenced.includes("`") && /\]\(|\]:|^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t][ \t>]*)*<[A-Za-z!?/]/m.test(fenced) ? fenced : null;
 }
 
 function shorten(value: string): string {

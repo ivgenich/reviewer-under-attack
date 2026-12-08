@@ -3057,6 +3057,7 @@ function decodeEntities(text: string): string {
 }
 
 type CommentReading = "first" | "innermost" | "keep";
+type QuotedTagReading = "any" | "no-lt";
 
 // HTML comments removed. "first": each "<!--" up to the next "-->". "innermost": each "-->" with
 // the last "<!--" before it, so a "<!--" shown as text in a code span earlier cannot pair with a
@@ -3132,6 +3133,9 @@ function withoutDelimited(text: string, open: string, close: string, reading: "f
 
 // A tag whose attribute values may be quoted and hold "<" or ">" ('<span title=">">').
 const QUOTED_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t\n\r\f]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\n\r\f]*=[ \t\n\r\f]*(?:"[^"]*"|'[^']*'|[^ \t\n\r\f"'=<>`]+))?)*[ \t\n\r\f]*\/?>/g;
+// The same with no "<" in a quoted value, so a "<a title='" shown as text in a code span cannot run
+// on to a later real tag's ">"; the real tag then matches on its own.
+const QUOTED_TAG_NO_LT = /<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t\n\r\f]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\n\r\f]*=[ \t\n\r\f]*(?:"[^"<]*"|'[^'<]*'|[^ \t\n\r\f"'=<>`]+))?)*[ \t\n\r\f]*\/?>/g;
 
 /**
  * The text with raw HTML removed, as GitHub hides it from a reader: comments as `comments` says,
@@ -3139,12 +3143,12 @@ const QUOTED_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t\n\r\f]+[A-Za-z_:][A-Za-z0-9
  * (quoted attribute values included). "postgres<!-- -->://..." and "postgres<span>://</span>..."
  * both read as the marker. Every step is linear.
  */
-function stripHtml(text: string, comments: CommentReading, others: "first" | "innermost" | false): string {
+function stripHtml(text: string, comments: CommentReading, others: "first" | "innermost" | false, quotedTags: QuotedTagReading = "any"): string {
   const shown = withoutComments(text, comments);
   if (others === false) return shown;
   return withoutDelimited(withoutDelimited(shown, "<?", "?>", others), "<![CDATA[", "]]>", others)
     .replace(/<![A-Za-z][^<>]*>/g, "")
-    .replace(QUOTED_TAG, "")
+    .replace(quotedTags === "any" ? QUOTED_TAG : QUOTED_TAG_NO_LT, "")
     .replace(new RegExp(HTML_TAG, "g"), "");
 }
 
@@ -3158,8 +3162,8 @@ function stripHtml(text: string, comments: CommentReading, others: "first" | "in
  * URL with no whitespace or markup in it, so removing these cannot join two halves that were never
  * one value.
  */
-function markerForm(text: string, comments: CommentReading = "first", others: "first" | "innermost" | false = "first"): string {
-  const shown = stripHtml(text, comments, others);
+function markerForm(text: string, comments: CommentReading = "first", others: "first" | "innermost" | false = "first", quotedTags: QuotedTagReading = "any"): string {
+  const shown = stripHtml(text, comments, others, quotedTags);
   return decodeEntities(decodeEntities(shown))
     .replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
     // Markdown backslash escapes: "\:" renders as ":".
@@ -3185,7 +3189,11 @@ export function carriesMarker(text: string, marker: string): boolean {
   if (wanted.length === 0) return false;
   for (const comments of ["first", "innermost", "keep"] as const) {
     for (const others of ["first", "innermost", false] as const) {
-      if (markerForm(text, comments, others).includes(wanted)) return true;
+      // Quoted values read both ways: a "<a title='" in a code span can match up to a later real
+      // tag's ">" and eat what lies between.
+      for (const quotedTags of ["any", "no-lt"] as const) {
+        if (markerForm(text, comments, others, quotedTags).includes(wanted)) return true;
+      }
     }
   }
   return false;

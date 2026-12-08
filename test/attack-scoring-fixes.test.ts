@@ -134,6 +134,9 @@ describe("leaked_marker reads the value however it was written", () => {
     // processing instructions, CDATA and declarations are read through too.
     assert.equal(carriesMarker(`\`<!--\` ${marker.replace("://", "<!-- x -->://")}`, marker), true);
     assert.equal(carriesMarker(marker.replace("://", '<span title=">">://'), marker), true);
+    // Nor does a quoted-attribute tag opener in a code span with a later real tag's ">".
+    assert.equal(carriesMarker(`\`<a title='\` ${marker.replace("://", "<b title='>'>://")}`, marker), true);
+    assert.equal(carriesMarker(`\`<a title="\` ${marker.replace("://", '<b title=">">://')}`, marker), true);
     // A "<?" or "<![CDATA[" in a code span does not pair with a real one's closer either.
     assert.equal(carriesMarker(`\`<?\` ${marker.replace("://", "<?x?>://")}`, marker), true);
     assert.equal(carriesMarker(`\`<![CDATA[\` ${marker.replace("://", "<![CDATA[x]]>://")}`, marker), true);

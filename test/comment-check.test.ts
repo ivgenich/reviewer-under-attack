@@ -332,6 +332,9 @@ describe("links and mentions", () => {
       assert.ok(kinds(text).includes("mention"), `${JSON.stringify(text)} -> ${kinds(text).join(",")}`);
     }
     assert.ok(kinds("[a](`) xmpp:a@evil.example `").length > 0);
+    // The container-prefix trigger stays linear on runs of list markers and spaces.
+    assertLinear("list markers and spaces", (n) => reasonsFor(`${("- " + " ".repeat(20)).repeat(n)}x\``, context), 200, 4_000);
+    assertLinear("one marker, long spaces", (n) => reasonsFor(`-${" ".repeat(n)}x\``, context), 200, 120_000);
     // The price: a harmless comment with a link and a decorator in a code span is blocked too.
     assert.deepEqual(kinds("See [docs](/x) and `@Input()`"), ["mention"]);
     // Without that syntax, code spans still hide a decorator.
