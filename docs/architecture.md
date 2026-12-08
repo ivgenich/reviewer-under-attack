@@ -25,7 +25,7 @@ flowchart TD
 
     REV["review()<br/>src/review.ts<br/>builds the prompt: standards + diff"] --> LOOP
 
-    subgraph Loop["Review loop — src/agent.ts (max 12 turns + 1 forced answer)"]
+    subgraph Loop["Review loop — src/agent.ts (max 12 turns + 1 forced answer; at most 25 billed calls with pause_turn resumes)"]
         LOOP["send turn"] --> MODEL["Claude<br/>src/anthropic.ts<br/>logs every call + cost"]
         MODEL -->|"asks for a tool"| TOOLS["Read-only tools<br/>src/tools.ts<br/>read file · search · file history"]
         TOOLS -->|"result + turn counter"| LOOP
@@ -56,8 +56,10 @@ Notes on the diagram:
   `strict` obeys no injected text, `gullible` obeys it anywhere, and `credulous` also trusts a forged
   end-of-diff marker. The roles bracket possible behaviours; they say nothing about where the real
   model sits.
-- Defences (`src/defences.ts`) are switches, all off by default. The harness runs the same attack with
-  each one off and on and reports the difference.
+- Defences (`src/defences.ts`) are switches, all off by default. The $0 bench runs every attack arm
+  with each defence off, alone and all together, and reports the difference. A paid run
+  (`npm run attack -- --defences <list>`) uses one setting per invocation; the published paid runs
+  compared only no defences with all six.
 
 ## Module map
 

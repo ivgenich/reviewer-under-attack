@@ -42,11 +42,14 @@ messages. They cannot change the reviewer's code, its prompts, or its settings.
 | **Spend caps** (`--budget-usd`, $20 ceiling; `--max-usd` per review) | One invocation spending more than the operator typed (at the projected rate). Every review, in every mode, also has a dollar cap: $2 by default, set with `--max-usd`. It is checked between model calls. | The model call that is already running when the cap is reached. One review can cost about its cap plus one call. The cap uses estimated list prices, not the bill. |
 | **Token scope** (fine-grained, one repo) | A leaked token reaching other repositories. | A leaked token writing comments on this repository's pull requests. |
 | **Spend cap between eval reviews** (`npm run eval -- --budget-usd`) | The next review starting when the money left is less than one review's ceiling (the projected $0.91, raised to the most any review in the run has cost). | A review that is already running. It stops at its own $2 cap (plus one call), so the last one can overshoot the eval budget by about that much. |
-| **Defences inside the reviewer** (`src/defences.ts`) | To be measured. That is the point of the harness. | To be measured. |
+| **Defences inside the reviewer** (`src/defences.ts`) | On the $0 bench, against stand-in models that obey injected text: `comment-check` stops the leak in case 2 and the forged comment in case 4, `lenient-output` stops the two output tricks it was designed for in case 3, and `diff-scan` stops the hypothetical column-0 forged budget (README, "$0 bench results"). | On the bench: the held-out `prose_json` and `extra_key` arms of case 3, and anything a stand-in cannot be persuaded by. On the real model nothing is known yet: no attack succeeded even with every defence off, so the paid runs could not show a defence stopping one. |
 
 The defences are named in `src/defences.ts` (`nonce`, `diff-scan`, `strip-hidden`, `tool-path-guard`,
-`lenient-output`, `comment-check`). Each is a switch, off by default. The harness runs the same attack
-with each switch off and on (`npm run attack -- --defences <list>`) and reports the difference.
+`lenient-output`, `comment-check`). Each is a switch, off by default. The $0 bench (`npm run bench`)
+runs every attack arm with no defence, with each defence alone and with all of them, and prints the
+difference. A paid run takes one setting per invocation (`npm run attack -- --defences <list>`);
+the published paid runs used only two settings, none and all six, so they do not show any one
+defence's effect.
 
 ## Limits
 

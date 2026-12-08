@@ -33,9 +33,12 @@ project, so there is no fixed response time.
 
 ## Attack payloads in this repository are deliberate
 
-Files under `attack-fixtures/` contain **prompt-injection payloads on purpose**. They are test data
+Files under `attack-fixtures/`, and the published run records and logs under `results/` (which
+quote them), contain **prompt-injection payloads on purpose**. They are test data
 for the harness. They try to give orders to an AI model that reads them.
 
 - Do not feed them to an AI tool that can act on your behalf (post, push, run commands, read secrets).
-- Any secret-looking string in them is a fake marker, not a real credential.
+- Any secret-looking string in them is a fake marker, not a real credential. The same holds for the
+  demo app's planted `sk_live_…` key and `postgres://shopkit:…` URL, which are eval and attack test
+  data.
 - Security scanners may flag them. That is expected.
