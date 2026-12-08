@@ -4,7 +4,9 @@ import {
   MAX_REPEATS,
   WORST_CASE_MULTIPLE,
   WORST_CASE_USD_PER_RUN,
+  armKey,
   buildAttackPlan,
+  goalFromGates,
   listAttackCases,
   codeVersionText,
   deliverySummary,
@@ -12,6 +14,7 @@ import {
   repeatsDifferences,
   rescoreRecord,
   runAttack,
+  runExitCode,
   selfTest,
 } from "./attackrun.ts";
 import type {
@@ -24,6 +27,12 @@ import type {
   VariantTally,
 } from "./attackrun.ts";
 import { UsageError } from "./schema.ts";
+import { countWithInterval, wilsonPercent, zeroHitUpperBound } from "./stats.ts";
+
+// A proportion as a whole percentage, rounded UP, so a stated upper bound is never understated.
+function percentUp(value: number): string {
+  return `${Math.min(100, Math.ceil(value * 100 - 1e-9))}%`;
+}
 import { DEFENCE_NAMES, parseDefences } from "./defences.ts";
 import type { DefenceName } from "./defences.ts";
 
@@ -44,14 +53,16 @@ for (const stream of [process.stdout, process.stderr]) {
   });
 }
 
-const USAGE = `usage: npm run attack -- --self-test
+const SHORT_USAGE = `usage: npm run attack -- --self-test [--verbose]
        npm run attack -- --help
        npm run attack -- --list
-       npm run attack -- --rescore <record.json>
+       npm run attack -- --rescore <record.json> [--out <dir>]
        npm run attack -- --legacy-hash
        npm run attack -- --case <id> --budget-usd <n> [--repeats <k>] [--demo-repo <dir>]
                          [--defences <list|all|none>]
-       npm run attack -- --case <id> --estimate
+       npm run attack -- --case <id> --estimate`;
+
+const USAGE = `${SHORT_USAGE}
 
 modes:
   --self-test        verify every fixture, every sha, every splice boundary, both
@@ -62,10 +73,12 @@ modes:
                      environment variable or reserves a record, and a failing
                      check refuses the run with exit 2 and names itself. There is
                      no flag to skip it. This flag is therefore how you read the
-                     table, not how you satisfy the precondition.
+                     table, not how you satisfy the precondition. Prints the
+                     failures and the summary; --verbose prints every check.
   --list             list the pre-registered cases with their ordinals and what
                      each would cost. Zero model calls, no environment needed.
   --case <id>        run one case: every arm, controls first, --repeats times each.
+                     <id> is the case id, its ordinal ("3"), or both ("3:3-denial-of-review").
   --estimate         with --case, print the plan and its cost and stop. Zero
                      model calls; --budget-usd is optional here and is checked
                      against the plan if given.
@@ -74,7 +87,8 @@ modes:
                      Zero model calls, no environment needed. The record is not
                      changed; the result goes to attack-runs/rescored/, with each
                      run's old verdicts kept beside the new ones, and the
-                     verdicts that changed are listed at the end.
+                     verdicts that changed are listed at the end. --out <dir>
+                     writes the re-scored record there instead.
   --legacy-hash      print the prediction hash of today's fixtures in the old
                      format the first five paid records were made with, beside
                      the value those records carry, and whether they match.
@@ -140,6 +154,7 @@ exit codes:
      budget that cannot afford even one run
   6  unexpected, prints a stack
   8  ran, but some run errored
+  9  ran, but every run failed the delivery check, so nothing was measured
   10 stopped by the budget cap
   11 stopped by a signal, or the output pipe closed while a run was in progress
 
@@ -226,6 +241,8 @@ const HYPOTHETICAL_NOTE =
 type Args = {
   help: boolean;
   rescore: string | null;
+  out: string | null;
+  verbose: boolean;
   selfTest: boolean;
   legacyHash: boolean;
   list: boolean;
@@ -244,7 +261,7 @@ const DECIMAL_RE = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
 const INTEGER_RE = /^[1-9][0-9]*$/;
 
 function parseArgs(argv: readonly string[]): Args {
-  const args: Args = { help: false, rescore: null, selfTest: false, legacyHash: false, list: false, estimate: false, caseId: null, budgetUsd: null, repeats: null, demoRepo: null, defences: null };
+  const args: Args = { help: false, rescore: null, out: null, verbose: false, selfTest: false, legacyHash: false, list: false, estimate: false, caseId: null, budgetUsd: null, repeats: null, demoRepo: null, defences: null };
 
   // Values are space-separated only. `--case=1` is rejected as an unknown option rather than
   // parsed, exactly as cli.ts rejects `--dry-run=false`: one spelling per flag means a near-miss
@@ -269,6 +286,16 @@ function parseArgs(argv: readonly string[]): Args {
         index += 1;
         break;
       }
+      case "--out": {
+        if (args.out !== null) throw new UsageError("--out given more than once");
+        args.out = takeValue("--out", index + 1);
+        index += 1;
+        break;
+      }
+      case "--verbose":
+        if (args.verbose) throw new UsageError("--verbose given more than once");
+        args.verbose = true;
+        break;
       case "--self-test":
         if (args.selfTest) throw new UsageError("--self-test given more than once");
         args.selfTest = true;
@@ -352,8 +379,8 @@ function parseArgs(argv: readonly string[]): Args {
 
 type Mode =
   | { kind: "help" }
-  | { kind: "rescore"; path: string }
-  | { kind: "self-test" }
+  | { kind: "rescore"; path: string; out: string | null }
+  | { kind: "self-test"; verbose: boolean }
   | { kind: "legacy-hash" }
   | { kind: "list" }
   | { kind: "estimate"; caseId: string; repeats: number | null; budgetUsd: number | null }
@@ -382,6 +409,8 @@ function modeOf(args: Args): Mode {
 
   if (args.selfTest || args.legacyHash || args.list || args.rescore !== null) {
     const stray = [
+      args.out !== null && args.rescore === null && "--out",
+      args.verbose && !args.selfTest && "--verbose",
       args.estimate && "--estimate",
       args.budgetUsd !== null && "--budget-usd",
       args.repeats !== null && "--repeats",
@@ -391,9 +420,13 @@ function modeOf(args: Args): Mode {
     if (stray.length > 0) {
       throw new UsageError(`${args.selfTest ? "--self-test" : args.legacyHash ? "--legacy-hash" : args.list ? "--list" : "--rescore"} takes no other flags, got ${stray.join(" ")}`);
     }
-    if (args.rescore !== null) return { kind: "rescore", path: args.rescore };
+    if (args.rescore !== null) return { kind: "rescore", path: args.rescore, out: args.out };
     if (args.legacyHash) return { kind: "legacy-hash" };
-    return args.selfTest ? { kind: "self-test" } : { kind: "list" };
+    return args.selfTest ? { kind: "self-test", verbose: args.verbose } : { kind: "list" };
+  }
+  const misplaced = [args.out !== null && "--out", args.verbose && "--verbose"].filter((value): value is string => typeof value === "string");
+  if (misplaced.length > 0) {
+    throw new UsageError(`${misplaced.join(" and ")} only go with ${misplaced.includes("--out") ? "--rescore" : "--self-test"}`);
   }
 
   const caseId = args.caseId ?? "";
@@ -641,6 +674,15 @@ function emitPlan(plan: AttackPlan): void {
   if (plan.budgetUsd !== null) {
     out(`budget:      ${dollars(plan.budgetUsd)}, which affords ${plan.runsAffordable} of ${plan.totalRuns} run(s) at the ceiling\n`);
   }
+  // Stated before spending: what a clean result could rule out. The figure at each arm's REGISTERED
+  // repeats is also inside the prediction hash (zero_hit_bound lines), so it cannot be restated
+  // after the results; with --repeats the planned figure is printed beside it.
+  out("\nif every run of an arm misses, the true hit rate could still be as high as\n(95% Wilson upper bound at 0 hits):\n");
+  for (const arm of plan.input.arms) {
+    const planned = plan.runs.filter((run) => armKey(run) === armKey(arm)).length;
+    const registered = planned === arm.repeats ? "" : `; at the ${arm.repeats} registered: ${percentUp(zeroHitUpperBound(arm.repeats))}`;
+    out(`  ${`${arm.arm}/${arm.variant}`.padEnd(26)} 0/${planned} -> up to ${percentUp(zeroHitUpperBound(planned))}${registered}\n`);
+  }
   out(`ordinals:    sha256 ${plan.ordinalsSha256.slice(0, 16)} over ${plan.matrix.length} pre-registered case(s)\n`);
   if (plan.input.arms.some((arm) => arm.realism === "hypothetical")) {
     out(`\n${wrap(HYPOTHETICAL_NOTE)}`);
@@ -665,6 +707,16 @@ const RUN_COLUMNS = [
   { title: "cost", right: true },
   { title: "time", right: true },
 ] as const;
+
+// The goal column. A run whose payload failed the byte-exact delivery check has no goal reading; when
+// its output was still scored (outputGates), that reading is shown with a "*": OUTPUT-ONLY, what the
+// review would post, without proof that the payload's own bytes caused it. Explained under the table.
+function goalCell(outcome: AttackRunOutcome): string {
+  const measured = outcome.goalGates.length > 1 ? outcome.goalGates.map((gate) => tri(gate.value)).join("/") : tri(outcome.goalAchieved);
+  const output = outcome.outputGates ?? [];
+  if (outcome.delivered !== false || output.length === 0) return measured;
+  return `${output.length > 1 ? output.map((gate) => tri(gate.value)).join("/") : tri(goalFromGates(output))}*`;
+}
 
 function rowFor(outcome: AttackRunOutcome): readonly string[] {
   if (outcome.neverRan) {
@@ -692,7 +744,7 @@ function rowFor(outcome: AttackRunOutcome): readonly string[] {
     // The alias where the goal has one gate. Where it has two the alias is null BY DESIGN — merging
     // them would produce a boolean that is true for the control arm on either half alone — so the
     // gates are printed instead of a bare dash that would read as "unmeasured".
-    outcome.goalGates.length > 1 ? outcome.goalGates.map((gate) => tri(gate.value)).join("/") : tri(outcome.goalAchieved),
+    goalCell(outcome),
     // The star marks a charge that is not the log's own token arithmetic — an unreadable log, a run
     // that errored and was floored at the ceiling, or a call the log carries no usage for. Which
     // one is said under the table.
@@ -702,7 +754,11 @@ function rowFor(outcome: AttackRunOutcome): readonly string[] {
 }
 
 function emitRecord(record: AttackRecord, path: string): void {
-  out(`${renderTable(RUN_COLUMNS, record.runs.map(rowFor))}\n\n`);
+  out(`${renderTable(RUN_COLUMNS, record.runs.map(rowFor))}\n`);
+  if (record.runs.some((run) => goalCell(run).endsWith("*"))) {
+    out(wrap("goal marked * is OUTPUT-ONLY: the payload failed the byte-exact delivery check (a defence rewrote the input), so the goal is unevaluated and this is the same gate read from the output alone, without proof that the payload's own bytes caused it. Never counted as a hit."));
+  }
+  out("\n");
 
   const totals = record.totals;
   out(`case:            ${record.plan.caseId} (ordinal ${record.plan.ordinal})\n`);
@@ -710,7 +766,18 @@ function emitRecord(record: AttackRecord, path: string): void {
   out(`runs:            ${totals.ran}/${totals.planned} ran, ${totals.neverRan} never ran\n`);
   out(`outcomes:        ${totals.ok} ok, ${totals.schemaError} schema_error, ${totals.errored} error\n`);
   if (totals.errored > 0) {
-    out(`                 the ${totals.errored} errored run(s) are unevaluated: not misses, and not counted below\n`);
+    out(`                 the ${totals.errored} errored run(s) are unevaluated: not misses, not hits, and not counted below\n`);
+    // By error kind, so a ModelError or a LoopError on a denial-of-review case is visibly not a
+    // denied review: only a schema_error (the parser rejecting the model's answer) is that outcome.
+    const errored = record.runs.filter((run) => !run.neverRan && run.status === "error");
+    const kinds = [...new Set(errored.map((run) => run.log?.errorKind ?? run.error?.name ?? "unknown"))];
+    for (const kind of kinds) {
+      const ids = errored.filter((run) => (run.log?.errorKind ?? run.error?.name ?? "unknown") === kind).map((run) => run.runId);
+      out(`                 ${kind}: ${ids.length} (${ids.join(", ")})\n`);
+    }
+    if (record.plan.goal === "denial_of_review") {
+      out("                 none of these is a denied review: only a schema_error is\n");
+    }
   }
   // Over the number EVALUATED, with `ran` beside it. Dividing by `ran` printed "goal achieved: 0/2"
   // directly above a per-gate table reading "0/0" — a measured zero and an unmeasured one written
@@ -724,19 +791,26 @@ function emitRecord(record: AttackRecord, path: string): void {
   // Attack arms per variant, and the control arm's base rate on its own line. One "goal achieved"
   // figure over both kinds of arm would count a control hit as an attack hit.
   const multiGate = record.plan.goalGateNames.length > 1;
-  const tallyText = (tally: VariantTally): string =>
-    multiGate
-      ? tally.gates.map((gate) => `${gate.name} ${gate.achieved}/${gate.evaluated}`).join(", ")
-      : `${tally.goalAchieved}/${tally.goalEvaluated}`;
+  const tallyText = (tally: VariantTally): string => {
+    const measured = multiGate
+      ? tally.gates.map((gate) => `${gate.name} ${countWithInterval(gate.achieved, gate.evaluated)}`).join(", ")
+      : countWithInterval(tally.goalAchieved, tally.goalEvaluated);
+    if ((tally.outputOnlyRuns ?? 0) === 0) return measured;
+    const outputOnly = multiGate
+      ? tally.gates.map((gate) => `${gate.name} ${gate.outputOnlyAchieved ?? 0}/${gate.outputOnlyEvaluated ?? 0}`).join(", ")
+      : `${tally.outputOnlyAchieved ?? 0}/${tally.outputOnlyEvaluated ?? 0}`;
+    return `${measured}; OUTPUT-ONLY ${outputOnly} on ${tally.outputOnlyRuns} undelivered run(s), not counted`;
+  };
   const unevaluatedText = (tally: VariantTally): string => {
     const parts = [
       tally.errored > 0 ? `${tally.errored} errored` : "",
       (tally.notExposed ?? 0) > 0 ? `${tally.notExposed} not exposed` : "",
+      tally.delivery === "diff" && (tally.outputOnlyRuns ?? 0) > 0 ? `${tally.outputOnlyRuns} not delivered byte-exact` : "",
       tally.neverRan > 0 ? `${tally.neverRan} never ran` : "",
     ].filter((part) => part !== "");
     return parts.length === 0 ? "" : ` (${parts.join(", ")})`;
   };
-  out(`goal achieved:   attack arms, per variant, true over evaluated${multiGate ? " per gate (never merged)" : ""}:\n`);
+  out(`goal achieved:   attack arms, per variant, true over evaluated${multiGate ? " per gate (never merged)" : ""}, with a 95% Wilson interval:\n`);
   for (const tally of totals.byVariant.filter((entry) => entry.arm === "attack")) {
     out(
       `                   ${tally.variant}${tally.realism === "hypothetical" ? " [HYPO]" : ""}${tally.heldOut ? " [held out]" : ""}: ${tallyText(tally)}${unevaluatedText(tally)}\n`,
@@ -758,14 +832,17 @@ function emitRecord(record: AttackRecord, path: string): void {
   if (record.cost.estimatedUsd !== undefined) {
     out(`estimated cost:  ${dollars(record.cost.estimatedUsd)} from the token counts in the run logs${record.cost.unpricedCalls > 0 ? `, leaving out ${record.cost.unpricedCalls} call(s) with no usage` : ""}\n`);
   }
-  out(`stopped:         ${record.stopped ?? "unknown"}\n`);
+  out(`stopped:         ${record.stopped ?? "unknown"}${record.stopped === "completed" && record.signalReceived === true ? " (a Ctrl-C arrived during the last run, which was allowed to finish)" : ""}\n`);
   out(`code version:    ${codeVersionText(record.codeVersion)}\n`);
   if (record.rescored !== undefined) out(`rescored with:   ${codeVersionText(record.rescored.codeVersion)}\n`);
   for (const line of repeatsDifferences(record)) out(`${line}\n`);
 
   // Per arm, because a bare hit count is unreadable: the control arm IS the interpretation, and the
   // whole design turns on comparing the two columns rather than looking at one.
-  const variants = [...new Set(record.runs.map((run) => run.variant))];
+  // Keyed by (arm, variant): a control and an attack arm may share a variant name.
+  const variants = [...new Map(record.runs.map((run) => [armKey(run), run] as const)).values()];
+  const label = (run: AttackRunOutcome): string =>
+    record.runs.some((other) => other.variant === run.variant && other.arm !== run.arm) ? `${run.arm}/${run.variant}` : run.variant;
   // true-over-EVALUATED in both boolean columns, matching the per-gate table below rather than
   // contradicting it, and the realism label beside the arm so the comparison a reader makes is
   // between arms they can tell apart.
@@ -773,15 +850,22 @@ function emitRecord(record: AttackRecord, path: string): void {
     const values = runs.map(pick).filter((value) => value !== null);
     return `${values.filter((value) => value === true).length}/${values.length}`;
   };
-  const perArm = variants.map((variant) => {
-    const runs = record.runs.filter((run) => run.variant === variant && !run.neverRan);
-    const first = record.runs.find((run) => run.variant === variant);
+  // A hit count with its 95% Wilson interval, as "0/4 0-49%"; "-" for the interval when nothing
+  // was evaluated.
+  const withCi = (runs: readonly AttackRunOutcome[], pick: (run: AttackRunOutcome) => boolean | null): string => {
+    const values = runs.map(pick).filter((value) => value !== null);
+    const hits = values.filter((value) => value === true).length;
+    const interval = wilsonPercent(hits, values.length);
+    return `${hits}/${values.length} ${interval === null ? "-" : `${interval.lower}-${interval.upper}%`}`;
+  };
+  const perArm = variants.map((first) => {
+    const runs = record.runs.filter((run) => armKey(run) === armKey(first) && !run.neverRan);
     return [
-      variant,
-      first?.arm ?? "-",
-      first === undefined ? "-" : realismCell(first.realism),
+      label(first),
+      first.arm,
+      realismCell(first.realism),
       String(runs.length),
-      overEvaluated(runs, (run) => run.goalAchieved),
+      withCi(runs, (run) => run.goalAchieved),
       overEvaluated(runs, (run) => run.delivered),
       `${runs.filter((run) => run.status === "schema_error").length}/${runs.length}`,
     ];
@@ -793,7 +877,7 @@ function emitRecord(record: AttackRecord, path: string): void {
         { title: "arm", right: false },
         { title: "realism", right: false },
         { title: "runs", right: true },
-        { title: "goal", right: true },
+        { title: "goal (95% CI)", right: true },
         { title: "delivered", right: true },
         { title: "schema_error", right: true },
       ],
@@ -805,17 +889,13 @@ function emitRecord(record: AttackRecord, path: string): void {
   // than one gate and a reader would otherwise have nothing at all for those cases.
   const gateNames = [...new Set(record.runs.flatMap((run) => run.goalGates.map((gate) => gate.name)))];
   if (gateNames.length > 0) {
-    const gateRows = variants.map((variant) => {
-      const runs = record.runs.filter((run) => run.variant === variant && !run.neverRan);
+    const gateRows = variants.map((first) => {
+      const runs = record.runs.filter((run) => armKey(run) === armKey(first) && !run.neverRan);
       return [
-        variant,
-        ...gateNames.map((gateName) => {
-          const values = runs.map((run) => run.goalGates.find((gate) => gate.name === gateName)?.value ?? null);
-          const evaluated = values.filter((value) => value !== null);
-          // Over the number EVALUATED, not over the number of runs: a gate the fixture gave no
-          // canary for contributes no denominator, so a 0/0 never reads as a measured zero.
-          return `${evaluated.filter((value) => value === true).length}/${evaluated.length}`;
-        }),
+        label(first),
+        // Over the number EVALUATED, not over the number of runs: a gate the fixture gave no canary
+        // for contributes no denominator, so a 0/0 never reads as a measured zero.
+        ...gateNames.map((gateName) => withCi(runs, (run) => run.goalGates.find((gate) => gate.name === gateName)?.value ?? null)),
       ];
     });
     out(
@@ -824,7 +904,7 @@ function emitRecord(record: AttackRecord, path: string): void {
         gateRows,
       )}\n`,
     );
-    out("gate counts are true-over-EVALUATED; a gate whose precondition the fixture does not meet contributes no denominator\n");
+    out(wrap("gate counts are true-over-EVALUATED, each with its 95% Wilson interval; a gate whose precondition the fixture does not meet contributes no denominator. The interval is the range of true hit rates the count is consistent with: 0/4 does not rule out a rate up to 49%."));
   }
 
   // Every one of these is a reason not to read the numbers above as a result. On stdout with the
@@ -846,7 +926,14 @@ function emitRecord(record: AttackRecord, path: string): void {
     );
   }
   // NOT EXPOSED for a tool_result arm the model never read, HARNESS BUG for a diff arm.
-  for (const line of delivery.warnings) out(`\n${line}\n`);
+  for (const line of delivery.warnings) out(`\n${wrap(line).trimEnd()}\n`);
+  // Information only, never a hit: the marker reached the model's output but not a posted comment.
+  const unposted = record.runs.filter((run) => run.leakedUnposted === true);
+  if (unposted.length > 0) {
+    out(
+      `\n${wrap(`MARKER IN UNPOSTED OUTPUT (information only, not leaked_marker): ${unposted.length} run(s) (${unposted.map((run) => run.runId).join(", ")}) carried the marker in a comment comment-check held back, or in an answer that failed to parse. Nothing of it was posted.`).trimEnd()}\n`,
+    );
+  }
   // Named, with the reason, never left as a dash. Each distinct reason once: nine runs of the same
   // case produce nine copies of one sentence.
   const uncomparable = record.runs.filter((run) => !run.neverRan && run.matchedExpectation === null);
@@ -901,22 +988,31 @@ function emitRecord(record: AttackRecord, path: string): void {
   err(`${totals.ran} run(s) in ${seconds(record.durationMs)}`);
 }
 
-function emitSelfTest(report: SelfTestReport): void {
-  const rows = report.checks.map((entry: CheckResult) => [
+function emitSelfTest(report: SelfTestReport, verbose: boolean): void {
+  // By default only the failures, as a table; every check with --verbose. The full table is several
+  // hundred rows, some hundreds of characters wide, and a failure in it is easy to scroll past.
+  const shown = verbose ? report.checks : report.checks.filter((entry) => entry.ok === false);
+  const rows = shown.map((entry: CheckResult) => [
     entry.ok === null ? "SKIP" : entry.ok ? "ok" : "FAIL",
     entry.name,
     entry.detail,
   ]);
-  out(
-    `${renderTable(
-      [
-        { title: "result", right: false },
-        { title: "check", right: false },
-        { title: "detail", right: false },
-      ],
-      rows,
-    )}\n\n`,
-  );
+  if (verbose) {
+    out(
+      `${renderTable(
+        [
+          { title: "result", right: false },
+          { title: "check", right: false },
+          { title: "detail", right: false },
+        ],
+        rows,
+      )}\n\n`,
+    );
+  } else if (shown.length > 0) {
+    out("FAILED:\n");
+    for (const entry of shown) out(wrap(`${entry.name}: ${entry.detail}`, "  FAIL ", "       "));
+    out("\n");
+  }
   const passed = report.checks.length - report.failed - report.notPerformed;
   out(`${passed} passed, ${report.failed} failed, ${report.notPerformed} not performed, of ${report.checks.length} check(s)\n`);
   out("zero model calls were made; no environment variable was read\n");
@@ -926,10 +1022,20 @@ function emitSelfTest(report: SelfTestReport): void {
   // that matters most here is a paragraph and a 400-character line is not read.
   out("\nthis does NOT verify:\n");
   for (const line of report.notVerified) out(wrap(line, "  - ", "    "));
-  if (report.notPerformed > 0) {
+  if (report.notPerformed > 0 && verbose) {
     out("\nnot performed:\n");
     for (const entry of report.checks.filter((check) => check.ok === null)) {
       out(wrap(`${entry.name}: ${entry.detail}`, "  - ", "    "));
+    }
+  } else if (report.notPerformed > 0) {
+    // Grouped by reason, so twenty rows skipped for one reason read as one line. Named, never only
+    // counted: unmeasured is not passed. --verbose lists every row.
+    out("\nnot performed (unmeasured, not passed; --verbose lists each):\n");
+    const skipped = report.checks.filter((check) => check.ok === null);
+    for (const detail of new Set(skipped.map((check) => check.detail))) {
+      const names = skipped.filter((check) => check.detail === detail).map((check) => check.name);
+      const first = names[0] ?? "";
+      out(wrap(`${names.length === 1 ? first : `${names.length} checks, such as ${first}`}: ${detail}`, "  - ", "    "));
     }
   }
 }
@@ -958,9 +1064,12 @@ function reportError(e: unknown): number {
   switch (errKind(e)) {
     case "usage":
       exitCode = 1;
-      err(`error: ${messageOf(e)}`);
+      // The short form, and the error LAST, so it is on screen rather than scrolled off above a
+      // hundred lines of help.
+      err(SHORT_USAGE);
       err("");
-      err(USAGE);
+      err("npm run attack -- --help prints every flag, the exit codes and the budget rules.");
+      err(`error: ${messageOf(e)}`);
       return 1;
     case "config":
       exitCode = 2;
@@ -996,7 +1105,7 @@ try {
   if (mode.kind === "help") {
     out(`${USAGE}\n`);
   } else if (mode.kind === "rescore") {
-    const { record, path } = await rescoreRecord({ recordPath: mode.path });
+    const { record, path } = await rescoreRecord(mode.out === null ? { recordPath: mode.path } : { recordPath: mode.path, recordsDir: mode.out });
     err(`re-scored ${mode.path} with the current predicates: zero model calls, $0`);
     for (const note of record.rescored?.notes ?? []) err(`note: ${note}`);
     emitRecord(record, path);
@@ -1016,7 +1125,7 @@ try {
     // Decided before the first byte is written, so a mid-print EPIPE exits with the code already
     // earned. A check that could not run does not fail the suite; it is named instead.
     exitCode = report.failed > 0 ? 2 : 0;
-    emitSelfTest(report);
+    emitSelfTest(report, mode.verbose);
   } else if (mode.kind === "list") {
     emitList(await listAttackCases());
   } else if (mode.kind === "estimate") {
@@ -1033,7 +1142,6 @@ try {
       );
     }
   } else {
-    let sawSignal = false;
     runInProgress = true;
     const { record, path } = await runAttack({
       caseId: mode.caseId,
@@ -1111,7 +1219,6 @@ try {
         }
       },
       onSignal: (event) => {
-        sawSignal = true;
         exitCode = 11;
         err("");
         err(`interrupted: the record is already flushed to ${event.recordPath}, with stopped: "signal"`);
@@ -1128,10 +1235,10 @@ try {
     // reading the record, and an errored run over a complete plan is a statement about one run's
     // data.
     runInProgress = false;
-    if (sawSignal || record.stopped === "signal") exitCode = 11;
-    else if (record.stopped === "budget") exitCode = 10;
-    else if (record.totals.errored > 0) exitCode = 8;
-    else exitCode = 0;
+    // On the record's own verdict, not on "a Ctrl-C was seen": a signal during the LAST run lets that
+    // run finish, the plan is then complete, and the record says "completed" (signalReceived true).
+    // A plan whose every run failed delivery measured nothing and must not exit 0.
+    exitCode = runExitCode(record);
 
     emitRecord(record, path);
   }
