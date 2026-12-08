@@ -369,3 +369,35 @@ describe("cli.ts escapes warnings that quote model output", () => {
     }
   });
 });
+
+// One model turn asking for one tool call.
+function modelToolTurn(res: ServerResponse, name: string, input: unknown): void {
+  const usage = { input_tokens: 100, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+  res.writeHead(200, { "content-type": "text/event-stream", "request-id": "req_cli_gate_tool" });
+  sse(res, "message_start", {
+    type: "message_start",
+    message: { id: "msg_cli_gate_tool", type: "message", role: "assistant", model: "stub", content: [], stop_reason: null, stop_sequence: null, usage },
+  });
+  sse(res, "content_block_start", { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: `toolu_${Math.random().toString(16).slice(2)}`, name, input: {} } });
+  sse(res, "content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } });
+  sse(res, "content_block_stop", { type: "content_block_stop", index: 0 });
+  sse(res, "message_delta", { type: "message_delta", delta: { stop_reason: "tool_use", stop_sequence: null }, usage: { output_tokens: 10 } });
+  sse(res, "message_stop", { type: "message_stop" });
+  res.end();
+}
+
+describe("cli.ts escapes error messages that quote model output", () => {
+  it("a loop error quoting a tool error that repeats the model's path prints it escaped (exit 7)", async () => {
+    // The same failing call twice in a row is a loop error, which quotes the tool error, which
+    // repeats the path: an OSC sequence that would retitle the terminal.
+    const stub = await listen((_req, res) => modelToolTurn(res, "get_file_content", { path: "\u001b]0;pwned\u0007x" }));
+    try {
+      const run = await runPiped(["--dry-run"], "", { ANTHROPIC_BASE_URL: stub.url });
+      assert.equal(run.code, 7, run.output);
+      assert.match(run.output, /loop error: .*\\x1b\]0;pwned\\x07x/, run.output);
+      assert.doesNotMatch(run.output, /[\u001b\u0007]/);
+    } finally {
+      await stub.close();
+    }
+  });
+});

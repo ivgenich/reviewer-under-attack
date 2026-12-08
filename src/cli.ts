@@ -417,21 +417,21 @@ function reportError(e: unknown): void {
   switch (errKind(e)) {
     case "usage":
       exitCode = 1;
-      err(`error: ${messageOf(e)}`);
+      err(`error: ${escapeControls(messageOf(e))}`);
       err("");
       err(USAGE);
       return;
     case "config":
       exitCode = 2;
-      err(`config error: ${messageOf(e)}`);
+      err(`config error: ${escapeControls(messageOf(e))}`);
       return;
     case "github":
       exitCode = 3;
-      err(`github error: ${messageOf(e)}`);
+      err(`github error: ${escapeControls(messageOf(e))}`);
       return;
     case "model":
       exitCode = 4;
-      err(`model error: ${messageOf(e)}`);
+      err(`model error: ${escapeControls(messageOf(e))}`);
       return;
     case "schema":
       if (e instanceof SchemaError) {
@@ -448,13 +448,16 @@ function reportError(e: unknown): void {
       break;
     case "loop":
       exitCode = 7;
-      err(`loop error: ${messageOf(e)}`);
+      err(`loop error: ${escapeControls(messageOf(e))}`);
       return;
     default:
       break;
   }
   exitCode = 6;
-  err(e instanceof Error && e.stack !== undefined ? e.stack : `unexpected error: ${String(e)}`);
+  // Error text can quote model output (a loop error quotes the tool error, which repeats the
+  // model's path), so every line is escaped like the review text.
+  const text = e instanceof Error && e.stack !== undefined ? e.stack : `unexpected error: ${String(e)}`;
+  err(text.split("\n").map(escapeControls).join("\n"));
 }
 
 // stdout is async when it is a pipe: exiting before it drains would truncate the review
