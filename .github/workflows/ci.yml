@@ -58,5 +58,19 @@ jobs:
       - name: Attack harness self-test
         run: npm run attack -- --self-test
 
+      # Re-scores every published paid record in results/attack-runs/ from its logs in results/logs/,
+      # offline and at $0, and fails if any verdict moved compared with the published list in
+      # results/rescore-expected.txt (the original verdicts plus the changes docs/method.md §11
+      # discloses). A scoring change that moves a published verdict must update that file on purpose.
+      - name: Re-score the published run records
+        run: |
+          set -euo pipefail
+          actual="$(mktemp)"
+          for f in results/attack-runs/*.json; do
+            echo "== $(basename "$f")"
+            npm run --silent attack -- --rescore "$f" 2>/dev/null | sed -n '/^changed verdicts/,$p' | sed 's/ *$//'
+          done > "$actual"
+          diff -u results/rescore-expected.txt "$actual"
+
       - name: Bench
         run: npm run bench
