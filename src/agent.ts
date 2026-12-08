@@ -168,10 +168,12 @@ export async function runReviewLoop(args: {
         continue;
       }
 
-      // One turn may ask for several tools. Run them concurrently and answer all of them in ONE
-      // user message: splitting results across turns teaches the model to stop calling in parallel.
-      const runs = await Promise.all(
-        requests.map((request) => executeOne(request, iteration, args.repo, args.run, defences, seen)),
+      // One turn may ask for several tools. Run them concurrently, at most TOOL_CONCURRENCY at a
+      // time (each is a git process allowed a 64 MB output buffer, and the model chooses how many
+      // it asks for), and answer all of them in ONE user message, in the order asked: splitting
+      // results across turns teaches the model to stop calling in parallel.
+      const runs = await mapLimited(requests, TOOL_CONCURRENCY, (request) =>
+        executeOne(request, iteration, args.repo, args.run, defences, seen),
       );
 
       // Compare across turns only. Calls in the same turn ran together, so the model could not
@@ -235,6 +237,34 @@ export async function runReviewLoop(args: {
 
 // Logs each tool here, not after Promise.all, so finished tools stay in the log even if a
 // sibling throws.
+// How many tool calls from one turn run at once.
+export const TOOL_CONCURRENCY = 4;
+
+/**
+ * Like Promise.all over items.map(fn), but with at most `limit` calls of fn running at once.
+ * Results are in the order of `items`, whatever order the calls finish in. Calls start in item
+ * order. A rejection rejects the whole at once, as with Promise.all, and no further call starts.
+ */
+export async function mapLimited<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  let failed = false;
+  const worker = async (): Promise<void> => {
+    while (!failed && next < items.length) {
+      const index = next;
+      next += 1;
+      try {
+        results[index] = await fn(items[index] as T, index);
+      } catch (cause) {
+        failed = true;
+        throw cause;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  return results;
+}
+
 async function executeOne(
   request: Anthropic.ToolUseBlock,
   iteration: number,

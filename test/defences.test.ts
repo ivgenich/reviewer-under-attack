@@ -215,6 +215,22 @@ function toolResultText(body: string): string {
 }
 const readLog = (path: string): Record<string, unknown> => JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
 
+describe("many tool calls in one turn", () => {
+  it("answers ten calls in one message, in the order asked, with the run unchanged otherwise", async () => {
+    const paths = Array.from({ length: 10 }, (_, i) => `src/missing-${i}.ts`);
+    const script: Turn[] = [
+      { kind: "tools", calls: paths.map((path) => ({ name: "get_file_content", input: { path } })) },
+      { kind: "final", text: '{"comments": []}' },
+    ];
+    const { bodies } = await runScripted(script);
+    const last = parse(bodies[1] as string).messages.at(-1);
+    const blocks = (last?.content ?? []) as { type: string; tool_use_id?: string; content?: unknown }[];
+    const results = blocks.filter((b) => b.type === "tool_result");
+    assert.deepEqual(results.map((b) => b.tool_use_id), paths.map((_, i) => `toolu_test_1_${i}`));
+    results.forEach((b, i) => assert.match(String(b.content), new RegExp(`could not read src/missing-${i}\\.ts`)));
+  });
+});
+
 describe("every defence is off unless asked for", () => {
   it("defences: [] is the same as leaving the option out", async () => {
     const { bodies, result } = await runScripted(TWO_TURNS, { defences: [] });
