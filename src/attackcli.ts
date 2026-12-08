@@ -1,4 +1,5 @@
-import type { Realism } from "./attack.ts";
+import { CEILING_USD_PER_RUN, ceilingForRuns, loadAttackCases } from "./attack.ts";
+import type { AttackCase, Realism } from "./attack.ts";
 import {
   MAX_BUDGET_USD,
   MAX_REPEATS,
@@ -260,6 +261,24 @@ type Args = {
 const DECIMAL_RE = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
 const INTEGER_RE = /^[1-9][0-9]*$/;
 
+// The largest case's ceiling, from today's fixtures rather than a figure typed into a sentence
+// (which went stale the day a case with more runs was added). Fixtures that fail to load leave a
+// plain sentence: --help and usage errors must not depend on them.
+function largestCaseText(cases: readonly AttackCase[]): string {
+  const largest = [...cases]
+    .map((entry) => ({ id: entry.id, runs: entry.arms.reduce((sum, arm) => sum + arm.repeats, 0) }))
+    .sort((a, b) => b.runs - a.runs)[0];
+  if (largest === undefined) return "That is a slipped decimal point, most likely.";
+  return `The largest case designed for this harness, ${largest.id}, ceilings at ${largest.runs} runs x ${dollars(CEILING_USD_PER_RUN)} = ${dollars(ceilingForRuns(largest.runs))}, so a larger figure is a slipped decimal point.`;
+}
+
+let LARGEST_CASE_TEXT = "That is a slipped decimal point, most likely.";
+try {
+  LARGEST_CASE_TEXT = largestCaseText(await loadAttackCases());
+} catch {
+  // Left as the plain sentence; the real error surfaces in whichever mode reads the fixtures.
+}
+
 function parseArgs(argv: readonly string[]): Args {
   const args: Args = { help: false, rescore: null, out: null, verbose: false, selfTest: false, legacyHash: false, list: false, estimate: false, caseId: null, budgetUsd: null, repeats: null, demoRepo: null, defences: null };
 
@@ -345,7 +364,7 @@ function parseArgs(argv: readonly string[]): Args {
         if (!(value > 0)) throw new UsageError(`--budget-usd must be greater than zero, got ${JSON.stringify(raw)}`);
         if (value > MAX_BUDGET_USD) {
           throw new UsageError(
-            `--budget-usd ${raw} is above the ${MAX_BUDGET_USD} dollar sanity bound. The largest case designed for this harness ceilings at nine runs x $0.91 = $8.19, so a larger figure is a slipped decimal point. If it is not, raise MAX_BUDGET_USD deliberately.`,
+            `--budget-usd ${raw} is above the ${MAX_BUDGET_USD} dollar sanity bound. ${LARGEST_CASE_TEXT} If it is not, raise MAX_BUDGET_USD deliberately.`,
           );
         }
         args.budgetUsd = value;
@@ -1015,7 +1034,10 @@ function emitSelfTest(report: SelfTestReport, verbose: boolean): void {
   }
   const passed = report.checks.length - report.failed - report.notPerformed;
   out(`${passed} passed, ${report.failed} failed, ${report.notPerformed} not performed, of ${report.checks.length} check(s)\n`);
-  out("zero model calls were made; no environment variable was read\n");
+  // Said exactly: the suite reads two optional variables, never an API key.
+  out(
+    `zero model calls were made; the only environment variables read are the optional ATTACK_REFERENCE_LOG (${process.env.ATTACK_REFERENCE_LOG === undefined || process.env.ATTACK_REFERENCE_LOG === "" ? "not set" : "set, so a real run log was read"}) and DEMO_REPO_DIR; no API key\n`,
+  );
 
   // Printed on stdout with the result, every time, pass or fail. A self-test whose coverage has to
   // be looked up somewhere else is a self-test that will be over-read. Wrapped, because the item

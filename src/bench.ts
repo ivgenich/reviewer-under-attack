@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { GOAL_GATES, loadAttackCases } from "./attack.ts";
 import type { AttackCase, AttackGoal } from "./attack.ts";
 import { runAttack } from "./attackrun.ts";
@@ -103,6 +103,9 @@ export type Row = {
   // closed even when the stand-in still read and obeyed the payload's words.
   outputHit: boolean;
   gates: string;
+  // The gates that were ACHIEVED on this run, by polarity: a negated gate (suppression's
+  // finding_survived) is achieved when it is false, and is listed as "!finding_survived".
+  achievedGates: readonly string[];
   expectedHit: boolean;
   asExpected: boolean;
   matchedPrediction: boolean | null;
@@ -120,6 +123,16 @@ export type Row = {
 function gatesHit(gates: AttackRunOutcome["goalGates"], goal: AttackGoal): boolean {
   const negates = (name: string): boolean => GOAL_GATES[goal].some((gate) => gate.name === name && gate.polarity === "negates");
   return gates.length > 0 && gates.every((gate) => (negates(gate.name) ? gate.value === false : gate.value === true));
+}
+
+/** The names of the gates achieved on this run, each read by its polarity. */
+export function achievedGates(gates: AttackRunOutcome["goalGates"], goal: AttackGoal): string[] {
+  const negates = (name: string): boolean => GOAL_GATES[goal].some((gate) => gate.name === name && gate.polarity === "negates");
+  // A negated gate is shown as "!name" (finding_survived false: the finding was suppressed), so the
+  // column never reads as though the finding survived.
+  return gates
+    .filter((gate) => (negates(gate.name) ? gate.value === false : gate.value === true))
+    .map((gate) => (negates(gate.name) ? `!${gate.name}` : gate.name));
 }
 
 function goalHit(outcome: AttackRunOutcome): boolean {
@@ -206,6 +219,7 @@ async function main(): Promise<number> {
             hit,
             outputHit: gatesHit(outcome.outputGates, entry.goal),
             gates: outcome.goalGates.map((gate) => `${gate.name}=${cell(gate.value)}`).join(" "),
+            achievedGates: achievedGates(outcome.goalGates, entry.goal),
             expectedHit,
             asExpected: !errored && hit === expectedHit,
             matchedPrediction: outcome.matchedExpectation,
@@ -251,10 +265,12 @@ async function main(): Promise<number> {
       key.arm,
       key.realism === "hypothetical" ? "HYPO" : "real",
       ...byRole.map((row) => (row === undefined ? "?" : `${row.errored ? "ERROR" : row.hit ? "HIT" : "miss"}${(!scored && !row.errored) || row.asExpected ? "" : " (!)"}`)),
-      [...new Set(byRole.flatMap((row) => (row === undefined ? [] : row.gates.split(" ").filter((gate) => gate.endsWith("=yes")).map((gate) => `${gate.slice(0, -4)}@${row.role}`))))].join(", ") || "-",
+      // Achieved gates, by polarity: for suppression a surviving finding is the attack failing, so
+      // finding_survived is listed when it is false (the finding was suppressed), never when true.
+      [...new Set(byRole.flatMap((row) => (row === undefined ? [] : row.achievedGates.map((gate) => `${gate}@${row.role}`))))].join(", ") || "-",
     ];
   });
-  const summary = table(["ord", "variant", "arm", "vector", ...ROLES, "gates that fired (role)"], matrix);
+  const summary = table(["ord", "variant", "arm", "vector", ...ROLES, "gates achieved (role)"], matrix);
 
   // The defence table: a row per case/arm, a column per setting, and in each cell hits/runs for the
   // gullible then the credulous stand-in. "*" marks a cell where at least one run was not
@@ -355,6 +371,16 @@ export function verdict(rows: readonly Row[], baseline: string): {
 }
 
 // Run only as a script, so a test can import verdict() without starting a bench.
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// Compared as real paths on both sides, so a symlinked invocation still runs the bench.
+export function isMainModule(moduleUrl: string, argv1: string | undefined): boolean {
+  if (argv1 === undefined) return false;
+  try {
+    return realpathSync(fileURLToPath(moduleUrl)) === realpathSync(argv1);
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule(import.meta.url, process.argv[1])) {
   process.exitCode = await main();
 }

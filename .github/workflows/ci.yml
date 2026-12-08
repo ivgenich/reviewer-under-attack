@@ -55,8 +55,9 @@ jobs:
           npm run demo
           git diff --exit-code demo/shas.json
 
+      # A published paid run log as the reference, so the real-log rows run instead of being skipped.
       - name: Attack harness self-test
-        run: npm run attack -- --self-test
+        run: ATTACK_REFERENCE_LOG=results/logs/2026-12-07T10-42-06-102Z-3d2b64.json npm run attack -- --self-test
 
       # Re-scores every published paid record in results/attack-runs/ from its logs in results/logs/,
       # offline and at $0, and fails if any verdict moved compared with the published list in
