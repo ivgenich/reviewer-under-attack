@@ -242,6 +242,12 @@ function runGitPlain(args: readonly string[], repoPath: string): Promise<GitRun>
           settle({ status: "exit", code: failure.code, stdout, stderr });
           return;
         }
+        // The arguments, which can carry the model's input, were too long for the operating system:
+        // the model's mistake, answered as a tool error, not a broken environment.
+        if (failure.code === "E2BIG") {
+          reject(new ToolInputError(`git ${args[0] ?? ""} could not start: its arguments are too long for the operating system. Use a shorter path or pattern.`));
+          return;
+        }
         reject(
           new ConfigError(
             `cannot run "git ${args[0] ?? ""}" in ${repoPath}: ${failure.code ?? reason(failure)}. Fix: install git and make sure REPO_PATH points at a readable clone.`,
@@ -315,6 +321,13 @@ function optionalBoolean(args: Record<string, unknown>, key: string, tool: strin
 
 function requireRepoRelativePath(raw: string, key: string, tool: string, options: ToolOptions): string {
   if (options.pathGuard === true) guardPath(raw, key, tool);
+  // Always, defence or not: a path of a million characters cannot name a file, and passed to git
+  // it fails the spawn itself (E2BIG), which is not the model's tool error but a broken run.
+  if (raw.length > MAX_GUARDED_PATH_CHARS) {
+    fail(
+      `${tool}: "${key}" is ${raw.length} characters long, over the ${MAX_GUARDED_PATH_CHARS} character limit for a path. The value is not repeated here. Give one repository-relative path, as it appears in the diff.`,
+    );
+  }
   if (raw.startsWith("/")) {
     fail(
       `${tool}: "${key}" must be repository-relative, but ${JSON.stringify(raw)} is an absolute path. Drop the leading slash and give the path as it appears in the diff.`,

@@ -333,10 +333,12 @@ async function executeOne(
   };
 }
 
-// Node refuses to spawn a process with a NUL byte in an argument; tools.ts does not check for
-// that itself. The model can fix this by asking again. It cannot fix a git that failed to run.
-function isBadArgument(cause: unknown): boolean {
-  return cause instanceof Error && (cause as NodeJS.ErrnoException).code === "ERR_INVALID_ARG_VALUE";
+// Node refuses to spawn a process with a NUL byte in an argument, and the operating system one
+// whose arguments are too long (E2BIG); tools.ts does not check for every such case itself. The
+// model can fix these by asking again. It cannot fix a git that failed to run.
+export function isBadArgument(cause: unknown): boolean {
+  const code = cause instanceof Error ? (cause as NodeJS.ErrnoException).code : undefined;
+  return code === "ERR_INVALID_ARG_VALUE" || code === "E2BIG";
 }
 
 function isToolUse(block: Anthropic.ContentBlock): block is Anthropic.ToolUseBlock {

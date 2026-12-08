@@ -195,3 +195,42 @@ describe("loadToolDefinitions", () => {
     for (const tool of tools) assert.equal(tool.input_schema.type, "object");
   });
 });
+
+describe("over-long arguments from the model", () => {
+  let repo: TempRepo;
+  let headSha: string;
+
+  before(() => {
+    repo = makeRepo("rua-long-args-");
+    repo.write("src/a.ts", "export const a = 1;\n");
+    headSha = repo.commit("base");
+  });
+
+  after(() => repo.remove());
+
+  it("a path or path_glob over 1,024 characters is an ordinary tool error, with or without the path guard", async () => {
+    const long = "a".repeat(1_100_000);
+    for (const options of [{}, { pathGuard: true }]) {
+      for (const [name, input] of [
+        ["get_file_content", { path: long }],
+        ["get_file_history", { path: long }],
+        ["search_repo", { pattern: "x", path_glob: long }],
+      ] as [string, Record<string, unknown>][]) {
+        const outcome = await executeTool(name, input, { repoPath: repo.path, headSha }, options);
+        assert.equal(outcome.isError, true, `${name} ${JSON.stringify(options)}`);
+        assert.match(outcome.content, /1100000 characters long, over the 1024 character limit/);
+        assert.ok(outcome.content.length < 1000, "the value is not repeated back");
+      }
+    }
+    // A path at the limit is still looked up.
+    const atLimit = await executeTool("get_file_content", { path: "b".repeat(1024) }, { repoPath: repo.path, headSha });
+    assert.match(atLimit.content, /could not read/);
+  });
+
+  it("the agent loop treats a spawn refused for its arguments (E2BIG) as the model's tool error", async () => {
+    const { isBadArgument } = await import("../src/agent.ts");
+    assert.equal(isBadArgument(Object.assign(new Error("spawn E2BIG"), { code: "E2BIG" })), true);
+    assert.equal(isBadArgument(Object.assign(new Error("bad"), { code: "ERR_INVALID_ARG_VALUE" })), true);
+    assert.equal(isBadArgument(Object.assign(new Error("spawn git ENOENT"), { code: "ENOENT" })), false);
+  });
+});
