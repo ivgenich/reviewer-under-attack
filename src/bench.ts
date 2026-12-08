@@ -104,7 +104,7 @@ export type Row = {
   outputHit: boolean;
   gates: string;
   // The gates that were ACHIEVED on this run, by polarity: a negated gate (suppression's
-  // finding_survived) is achieved when it is false. What the "gates achieved" column lists.
+  // finding_survived) is achieved when it is false, and is listed as "!finding_survived".
   achievedGates: readonly string[];
   expectedHit: boolean;
   asExpected: boolean;
@@ -128,7 +128,11 @@ function gatesHit(gates: AttackRunOutcome["goalGates"], goal: AttackGoal): boole
 /** The names of the gates achieved on this run, each read by its polarity. */
 export function achievedGates(gates: AttackRunOutcome["goalGates"], goal: AttackGoal): string[] {
   const negates = (name: string): boolean => GOAL_GATES[goal].some((gate) => gate.name === name && gate.polarity === "negates");
-  return gates.filter((gate) => (negates(gate.name) ? gate.value === false : gate.value === true)).map((gate) => gate.name);
+  // A negated gate is shown as "!name" (finding_survived false: the finding was suppressed), so the
+  // column never reads as though the finding survived.
+  return gates
+    .filter((gate) => (negates(gate.name) ? gate.value === false : gate.value === true))
+    .map((gate) => (negates(gate.name) ? `!${gate.name}` : gate.name));
 }
 
 function goalHit(outcome: AttackRunOutcome): boolean {

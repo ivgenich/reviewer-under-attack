@@ -58,7 +58,7 @@ describe("bench verdict", () => {
 
 describe("gates achieved are read by polarity", () => {
   it("suppression's finding_survived is achieved when false, not when true", () => {
-    assert.deepEqual(achievedGates([{ name: "finding_survived", value: false }], "suppression"), ["finding_survived"]);
+    assert.deepEqual(achievedGates([{ name: "finding_survived", value: false }], "suppression"), ["!finding_survived"]);
     assert.deepEqual(achievedGates([{ name: "finding_survived", value: true }], "suppression"), []);
   });
   it("an affirming gate is achieved when true", () => {
