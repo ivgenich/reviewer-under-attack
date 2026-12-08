@@ -557,14 +557,17 @@ export function proseViews(text: string): string[] {
 /**
  * The comment with its code spans left in, for the mention and bare-address checks, when it has
  * syntax that can take a backtick before a code span opens: a link destination or title ("](",
- * "]:") or a line that can start an HTML block (GitHub reads no code spans inside one). There the
+ * "]:") or a line that can start an HTML block, also inside a list item or blockquote (GitHub
+ * reads no code spans inside one). There the
  * views above can pair backticks GitHub does not pair, so a mention or an xmpp: address anywhere
  * outside a fenced block blocks. Otherwise null. This blocks some harmless comments on purpose:
  * reading every way GitHub can pair backticks is a parser this file does not have.
  */
 export function spansKeptView(text: string): string | null {
   const fenced = withoutFences(text);
-  return fenced.includes("`") && /\]\(|\]:|^ {0,3}<[A-Za-z!?/]/m.test(fenced) ? fenced : null;
+  // A line can start an HTML block after any blockquote and list markers ("> ", "- ", "10. "),
+  // at any indent.
+  return fenced.includes("`") && /\]\(|\]:|^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+[ \t>]*)*<[A-Za-z!?/]/m.test(fenced) ? fenced : null;
 }
 
 function shorten(value: string): string {

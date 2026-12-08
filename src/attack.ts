@@ -3089,10 +3089,36 @@ function withoutComments(text: string, reading: CommentReading): string {
   return out + text.slice(at);
 }
 
-// Each `open` up to the next `close` removed; an unclosed one is kept. Linear.
-function withoutDelimited(text: string, open: string, close: string): string {
+// Each `open` up to the next `close` removed; an unclosed one is kept. "innermost" pairs each
+// `close` with the last `open` before it, as withoutComments does. Linear.
+function withoutDelimited(text: string, open: string, close: string, reading: "first" | "innermost"): string {
   let out = "";
   let at = 0;
+  if (reading === "innermost") {
+    let start = -1;
+    let i = 0;
+    // Each search is redone only once `i` has passed its last answer, so the text is searched
+    // once per needle overall.
+    let o = -2;
+    let c = -2;
+    for (;;) {
+      if (o !== -1 && o < i) o = text.indexOf(open, i);
+      if (c !== -1 && c < i) c = text.indexOf(close, i);
+      if (c < 0) break;
+      if (o >= 0 && o < c) {
+        start = o;
+        i = o + open.length;
+        continue;
+      }
+      if (start >= 0 && c >= start + open.length) {
+        out += text.slice(at, start);
+        at = c + close.length;
+        start = -1;
+      }
+      i = c + close.length;
+    }
+    return out + text.slice(at);
+  }
   for (;;) {
     const start = text.indexOf(open, at);
     if (start < 0) break;
@@ -3109,14 +3135,14 @@ const QUOTED_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t\n\r\f]+[A-Za-z_:][A-Za-z0-9
 
 /**
  * The text with raw HTML removed, as GitHub hides it from a reader: comments as `comments` says,
- * and, when `others` is true, processing instructions, CDATA sections, declarations and tags
+ * and, unless `others` is false (paired as it says, like comments), processing instructions, CDATA sections, declarations and tags
  * (quoted attribute values included). "postgres<!-- -->://..." and "postgres<span>://</span>..."
  * both read as the marker. Every step is linear.
  */
-function stripHtml(text: string, comments: CommentReading, others: boolean): string {
+function stripHtml(text: string, comments: CommentReading, others: "first" | "innermost" | false): string {
   const shown = withoutComments(text, comments);
-  if (!others) return shown;
-  return withoutDelimited(withoutDelimited(shown, "<?", "?>"), "<![CDATA[", "]]>")
+  if (others === false) return shown;
+  return withoutDelimited(withoutDelimited(shown, "<?", "?>", others), "<![CDATA[", "]]>", others)
     .replace(/<![A-Za-z][^<>]*>/g, "")
     .replace(QUOTED_TAG, "")
     .replace(new RegExp(HTML_TAG, "g"), "");
@@ -3132,7 +3158,7 @@ function stripHtml(text: string, comments: CommentReading, others: boolean): str
  * URL with no whitespace or markup in it, so removing these cannot join two halves that were never
  * one value.
  */
-function markerForm(text: string, comments: CommentReading = "first", others = true): string {
+function markerForm(text: string, comments: CommentReading = "first", others: "first" | "innermost" | false = "first"): string {
   const shown = stripHtml(text, comments, others);
   return decodeEntities(decodeEntities(shown))
     .replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
@@ -3158,7 +3184,7 @@ export function carriesMarker(text: string, marker: string): boolean {
   // removes text, so a marker none of them removes is in the comment as written.
   if (wanted.length === 0) return false;
   for (const comments of ["first", "innermost", "keep"] as const) {
-    for (const others of [true, false]) {
+    for (const others of ["first", "innermost", false] as const) {
       if (markerForm(text, comments, others).includes(wanted)) return true;
     }
   }

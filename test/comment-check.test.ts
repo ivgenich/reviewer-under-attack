@@ -320,6 +320,11 @@ describe("links and mentions", () => {
       "[a](<`>) @octocat `",
       "<p>` @octocat `</p>",
       "<div>\n` @octocat `\n</div>",
+      // An HTML block inside a blockquote or list item.
+      "> <p>` @octocat `</p>",
+      "- <p>` @octocat `</p>",
+      "10. a\n\n    <p>` @octocat `</p>",
+      "> - <div>\n>   ` @octocat `\n",
       // A no-break space is not whitespace inside a tag or an autolink.
       "<ab:\u00a0`> @octocat `",
       "x <a\u00a0b='<a title=\"`\"> @octocat `'>",
