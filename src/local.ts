@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import type { PullRequestSource } from "./review.ts";
 import { ConfigError } from "./schema.ts";
+import { OLD_GIT_HINT, emptyTreeFor, gitChildEnv, missingObject } from "./tools.ts";
 
 // Local mode: the same review, fed from a local git repository instead of a GitHub pull request.
 // It is a PullRequestSource like any other, so review() runs its normal head -> diff -> head
@@ -53,13 +54,17 @@ function reason(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-// execFile, never exec: refs and paths are argv entries, so no shell parses them.
-function git(args: readonly string[], cwd: string): Promise<string> {
+// execFile, never exec: refs and paths are argv entries, so no shell parses them. The environment
+// is tools.ts's: no inherited GIT_* variables, and no network (no lazy fetch from a partial clone).
+// `attrSource` is the --attr-source argument once it is known: attributes are read from the empty
+// tree, so the head branch's own .gitattributes, when it is checked out, cannot mark a changed file
+// "-diff" and hide it from the diff (see EMPTY_TREE in tools.ts).
+function git(args: readonly string[], cwd: string, attrSource: string | null = null): Promise<string> {
   return new Promise((settle, reject) => {
     execFile(
       "git",
-      [...CONFIG_OVERRIDES, ...args],
-      { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: "utf8", windowsHide: true },
+      [...(attrSource === null ? [] : [attrSource]), ...CONFIG_OVERRIDES, ...args],
+      { cwd, env: gitChildEnv(), timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: "utf8", windowsHide: true },
       (error, stdout, stderr) => {
         if (error === null) {
           settle(stdout);
@@ -73,7 +78,12 @@ function git(args: readonly string[], cwd: string): Promise<string> {
           reject(new ConfigError(`${what} did not finish within ${GIT_TIMEOUT_MS} ms.`));
         } else {
           const detail = stderr.trim() || reason(failure);
-          reject(new ConfigError(`${what} failed: ${detail}`));
+          const hint = /attr-source/.test(stderr)
+            ? ` ${OLD_GIT_HINT}`
+            : missingObject(stderr)
+              ? " The clone lacks an object the diff needs (a partial clone?), and local mode never fetches from the network. Fix: git fetch --refetch, or use a full clone."
+              : "";
+          reject(new ConfigError(`${what} failed: ${detail}${hint}`));
         }
       },
     );
@@ -125,6 +135,8 @@ export async function localTarget(repo: string, base: string, head: string): Pro
     throw new ConfigError(`--repo ${repoPath} is not a git repository: ${reason(cause)}`);
   }
 
+  const attrSource = `--attr-source=${emptyTreeFor(await git(["rev-parse", "--show-object-format"], repoPath))}`;
+
   const baseSha = await resolveCommit(base, "--base", repoPath);
   const headSha = await resolveCommit(head, "--head", repoPath);
 
@@ -135,7 +147,7 @@ export async function localTarget(repo: string, base: string, head: string): Pro
     throw new ConfigError(`--base ${base} and --head ${head} have no common ancestor in ${repoPath}, so there is no pull-request-style diff between them`);
   }
 
-  const diff = await git(["diff", ...DIFF_FLAGS, mergeBase, headSha, "--"], repoPath);
+  const diff = await git(["diff", ...DIFF_FLAGS, mergeBase, headSha, "--"], repoPath, attrSource);
   if (diff.trim().length === 0) {
     throw new ConfigError(
       `${base}...${head} changes nothing in ${repoPath} (head ${headSha.slice(0, 12)} adds no changes on top of its merge base with ${base}). Refusing to spend a model call on an empty diff.`,
