@@ -1,6 +1,23 @@
 {
   "name": "reviewer-under-attack",
   "version": "0.1.0",
+  "description": "An AI pull-request reviewer on Claude, and a harness that measures how well defences inside it stop prompt injection, with a $0 bench.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ivgenich/reviewer-under-attack.git"
+  },
+  "homepage": "https://github.com/ivgenich/reviewer-under-attack",
+  "keywords": [
+    "code-review",
+    "pull-request",
+    "prompt-injection",
+    "llm-security",
+    "claude",
+    "anthropic",
+    "ai-agents",
+    "evaluation",
+    "benchmark"
+  ],
   "license": "MIT",
   "private": true,
   "type": "module",

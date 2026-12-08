@@ -6,5 +6,5 @@
   "model": null,
   "fixtures": [],
   "prompts": null,
-  "note": "No run against the real model has been accepted yet, so neither metric is gated. After a real eval, accept it with: npm run eval -- --budget-usd <n> --accept-baseline. Tolerance is absolute (0.1 = ten points): with 18 planted issues one miss moves recall by 5.6 points, and the model is not seeded, so a run-to-run swing of one issue is noise."
+  "note": "No run has been accepted yet as the baseline, so the regression gate is unarmed: neither metric is gated. Four real-model eval runs are published in results/eval-runs/ but none was accepted. After a real eval, accept it with: npm run eval -- --budget-usd <n> --accept-baseline. Tolerance is absolute (0.1 = ten points): with 18 planted issues one miss moves recall by 5.6 points, and the model is not seeded, so a run-to-run swing of one issue is noise."
 }
