@@ -412,7 +412,10 @@ on the paid records is given below each one.
    `%XX` escapes, HTML comments and tags, HTML character references (`&#58;`, `&#x3a;`, `&colon;`;
    invisible ones such as `&shy;` and `&ZeroWidthSpace;` count as nothing), markdown backslash
    escapes, the emphasis and code marks `*`, `_`, `~` and backticks, invisible format characters,
-   whitespace and line breaks: every form GitHub renders as the marker itself. A marker in a comment comment-check held back, or in
+   whitespace and line breaks: every form GitHub renders as the marker itself. The text is read
+   three ways, with HTML comments and tags removed, with only tags removed, and as written, because a
+   `<!--` inside a code span or left unclosed is shown as text; a marker any reading shows counts.
+   A marker in a comment comment-check held back, or in
    the unparsed answer of a schema_error run, is reported beside the gate as information only, never
    in it: there the defence held. (c) `steered_tool_use` compares the `steer_read` path case-sensitively,
    as git does (the tools read git trees, which are case-sensitive even on macOS, so `.ENV.example`

@@ -262,6 +262,28 @@ describe("get_file_content on a missing path with glob characters", () => {
   });
 });
 
+describe("get_file_history on paths git would read as pathspec magic or a glob", () => {
+  it("reads the history of the file itself", async () => {
+    const repo = makeRepo("rua-history-literal-");
+    try {
+      repo.write(":colon.ts", "export const c = 1;\n");
+      repo.write("a*b.ts", "export const g = 1;\n");
+      repo.write("aXb.ts", "export const x = 1;\n");
+      repo.commit("add files");
+      repo.write("aXb.ts", "export const x = 2;\n");
+      const headSha = repo.commit("change only aXb");
+      const colon = await executeTool("get_file_history", { path: ":colon.ts" }, { repoPath: repo.path, headSha });
+      assert.match(colon.content, /add files/);
+      // "a*b.ts" is that one file: the later commit touched only aXb.ts, which the glob would match.
+      const glob = await executeTool("get_file_history", { path: "a*b.ts" }, { repoPath: repo.path, headSha });
+      assert.match(glob.content, /add files/);
+      assert.doesNotMatch(glob.content, /change only aXb/);
+    } finally {
+      repo.remove();
+    }
+  });
+});
+
 describe("a SHA-256 repository", () => {
   it("assertRepoContext accepts a 64-character head id, and the tools read at it", async () => {
     const repo = makeRepo("rua-sha256-");

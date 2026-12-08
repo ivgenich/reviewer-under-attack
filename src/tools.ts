@@ -556,7 +556,8 @@ async function getFileHistory(input: unknown, repo: RepoContext, options: ToolOp
       "--pretty=format:%h%x09%ad%x09%s",
       repo.headSha,
       "--",
-      path,
+      // ":(literal)" so a file named ":x.ts" or "*.ts" is that file, not pathspec magic or a glob.
+      `:(literal)${path}`,
     ],
     repo,
   );

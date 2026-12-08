@@ -291,6 +291,27 @@ describe("links and mentions", () => {
     assert.deepEqual(kinds("Use `<T>` and `@Input()` here; `a > b` too."), []);
   });
 
+  it("a \"<\" inside a code span opens no HTML, so raw HTML after the span cannot hide a mention", () => {
+    // Each was confirmed against GitHub's renderer to notify @octocat: the code span starts first,
+    // so the "<" inside it is text, and the construct after it hides only its own backtick.
+    for (const text of [
+      "`<!--` <?php ` ?> @octocat ` -->",
+      "`<!--` z <![CDATA[ ` ]]> @octocat ` -->",
+      "`<!X` <?php ` ?> @octocat ` >",
+      '`<a title="` <?php ` ?> @octocat ` ">',
+      "a <!-- b\n\nz <?php ` ?> @octocat `\n\nc -->",
+      "`<?` <!-- ` --> @octocat ` ?>",
+      "`<!X` <!-- ` --> @octocat ` >",
+      "`<![CDATA[` <!-- ` --> @octocat ` ]]>",
+      "`<!--` <!-- ` --> @octocat ` -->",
+    ]) {
+      assert.ok(kinds(text).includes("mention"), `${JSON.stringify(text)} -> ${kinds(text).join(",")}`);
+    }
+    assert.ok(kinds("`<!--` <?php ` ?> xmpp:a@evil.example ` -->").length > 0);
+    assert.ok(kinds("`<!--` <?php ` ?> ![a](/x.png) ` -->").length > 0);
+    assert.deepEqual(kinds("`<!-- comment -->` and `@Input()`; `<?php` is fine, `a < b` too."), []);
+  });
+
   it("blocks bare xmpp: and mailto: addresses, and reference definitions inside containers", () => {
     for (const text of [
       "see xmpp:a@evil.example now",

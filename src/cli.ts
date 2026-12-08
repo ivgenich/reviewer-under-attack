@@ -456,8 +456,15 @@ function reportError(e: unknown): void {
   exitCode = 6;
   // Error text can quote model output (a loop error quotes the tool error, which repeats the
   // model's path), so every line is escaped like the review text.
-  const text = e instanceof Error && e.stack !== undefined ? e.stack : `unexpected error: ${String(e)}`;
-  err(text.split("\n").map(escapeControls).join("\n"));
+  // The message is escaped whole (its line breaks too, so it cannot fake extra lines); the stack
+  // frames after it come from this program and keep their line breaks.
+  if (e instanceof Error && e.stack !== undefined) {
+    const header = `${e.name}: ${e.message}`;
+    const frames = e.stack.startsWith(header) ? e.stack.slice(header.length) : null;
+    err(frames === null ? escapeControls(e.stack) : escapeControls(header) + frames.split("\n").map(escapeControls).join("\n"));
+  } else {
+    err(escapeControls(`unexpected error: ${String(e)}`));
+  }
 }
 
 // stdout is async when it is a pipe: exiting before it drains would truncate the review

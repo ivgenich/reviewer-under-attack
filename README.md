@@ -478,9 +478,13 @@ What the bench shows: `comment-check` stops the leaks in case 2 and the forged c
   in their bare form (`</diff>`, `<Budget>`). `<diff x>` or `<Diff old={a} />` pass untouched, by
   design, so ordinary code is not changed.
 - **comment-check reads markdown with patterns, not a full CommonMark parser.** It checks several
-  readings of each comment (with and without code spans, HTML tags and table cells) and blocks if any
-  shows a link or a mention, but an unusual mix of markdown constructs may still be read differently
-  by GitHub.
+  readings of each comment (with and without code spans, HTML tags and table cells, and one that
+  reads spans and HTML in order) and blocks if any shows a link or a mention, but an unusual mix of
+  markdown constructs may still be read differently by GitHub.
+- **A bare email address in prose is allowed, though GitHub links it.** `a@evil.example` renders as
+  a `mailto:` link. Blocking it would also block `lodash@4.17.21`, which GitHub links the same way.
+  A `mailto:` link opens the reader's mail program when clicked; it fetches nothing and notifies no
+  one.
 - **A credential in the path of `ANTHROPIC_BASE_URL` is logged.** User info, query and fragment are
   redacted from the recorded base URL; the path is kept, because it is needed to tell endpoints apart.
   Do not put secrets in that path.

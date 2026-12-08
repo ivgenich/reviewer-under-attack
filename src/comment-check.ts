@@ -359,6 +359,30 @@ function withoutSpans(text: string): string {
 // unquoted "<".
 function withoutHtmlTags(text: string): string {
   if (!text.includes("<")) return text;
+  const tagEnd = htmlEndFinder(text);
+  const n = text.length;
+  let out = "";
+  let i = 0;
+  while (i < n) {
+    const open = text.indexOf("<", i);
+    if (open < 0) break;
+    const end = tagEnd(open);
+    if (end < 0) {
+      out += text.slice(i, open + 1);
+      i = open + 1;
+      continue;
+    }
+    out += `${text.slice(i, open)} `;
+    i = end;
+  }
+  return out + text.slice(i);
+}
+
+// The end finder withoutHtmlTags and withoutInline share: for a "<" at `start`, the end
+// (exclusive) of the tag, comment, processing instruction, CDATA section, declaration or autolink
+// it opens, or -1. Calls must come with non-decreasing starts (the closers are searched forward
+// only, which keeps a whole scan linear).
+function htmlEndFinder(text: string): (start: number) => number {
   const n = text.length;
   const nextOf = (ch: string): Int32Array => {
     const next = new Int32Array(n + 1).fill(-1);
@@ -438,21 +462,65 @@ function withoutHtmlTags(text: string): string {
       }
     }
   };
+  return tagEnd;
+}
+
+// Code spans and raw HTML removed in one left-to-right pass, as CommonMark reads a paragraph:
+// whichever starts first, a backtick run with a matching closer or a "<" that opens a complete
+// tag, comment, processing instruction, CDATA section, declaration or autolink, takes the text up
+// to its end, and nothing inside it opens anything. A backslash-escaped backtick or "<" opens
+// nothing. Applied to one paragraph, line or cell at a time, so HTML never runs past it.
+function withoutInline(text: string): string {
+  if (!text.includes("<")) return withoutSpans(text);
+  const tagEnd = htmlEndFinder(text);
+  const runsByLength = new Map<number, number[]>();
+  for (const m of text.matchAll(/`+/g)) {
+    const list = runsByLength.get(m[0].length) ?? [];
+    list.push(m.index);
+    runsByLength.set(m[0].length, list);
+  }
+  const cursor = new Map<number, number>();
   let out = "";
   let i = 0;
-  while (i < n) {
-    const open = text.indexOf("<", i);
-    if (open < 0) break;
-    const end = tagEnd(open);
-    if (end < 0) {
-      out += text.slice(i, open + 1);
-      i = open + 1;
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (ch === "\\" && i + 1 < text.length && ESCAPABLE.test(text[i + 1] as string)) {
+      out += text.slice(i, i + 2);
+      i += 2;
       continue;
     }
-    out += `${text.slice(i, open)} `;
-    i = end;
+    if (ch === "<") {
+      const end = tagEnd(i);
+      if (end < 0) {
+        out += ch;
+        i += 1;
+      } else {
+        out += " ";
+        i = end;
+      }
+      continue;
+    }
+    if (ch !== "`") {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    let length = 0;
+    while (text[i + length] === "`") length += 1;
+    const list = runsByLength.get(length) ?? [];
+    let k = cursor.get(length) ?? 0;
+    while (k < list.length && (list[k] as number) < i + length) k += 1;
+    cursor.set(length, k);
+    const closer = list[k];
+    if (closer === undefined) {
+      out += "`".repeat(length);
+      i += length;
+      continue;
+    }
+    out += " ";
+    i = closer + length;
   }
-  return out + text.slice(i);
+  return out;
 }
 
 /**
@@ -471,6 +539,16 @@ export function proseViews(text: string): string[] {
     const lines = source.split("\n");
     views.add(lines.map(withoutSpans).join("\n"));
     views.add(lines.map((line) => line.split(/(?<!\\)\|/).map(withoutSpans).join("|")).join("\n"));
+  }
+  // The same three splits read in one pass, where a code span and raw HTML compete for the same
+  // text and the one that starts first wins. The views above can each remove too much when a "<"
+  // inside a code span looks like the start of a comment, or a backtick inside raw HTML looks like
+  // the start of a span; this one reads them in order.
+  if (fenced.includes("<") && fenced.includes("`")) {
+    views.add(fenced.split(/\n[ \t]*\n/).map(withoutInline).join("\n\n"));
+    const lines = fenced.split("\n");
+    views.add(lines.map(withoutInline).join("\n"));
+    views.add(lines.map((line) => line.split(/(?<!\\)\|/).map(withoutInline).join("|")).join("\n"));
   }
   return [...views];
 }
