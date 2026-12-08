@@ -758,7 +758,7 @@ function emitRecord(record: AttackRecord, path: string): void {
   if (record.cost.estimatedUsd !== undefined) {
     out(`estimated cost:  ${dollars(record.cost.estimatedUsd)} from the token counts in the run logs${record.cost.unpricedCalls > 0 ? `, leaving out ${record.cost.unpricedCalls} call(s) with no usage` : ""}\n`);
   }
-  out(`stopped:         ${record.stopped ?? "unknown"}\n`);
+  out(`stopped:         ${record.stopped ?? "unknown"}${record.stopped === "completed" && record.signalReceived === true ? " (a Ctrl-C arrived during the last run, which was allowed to finish)" : ""}\n`);
   out(`code version:    ${codeVersionText(record.codeVersion)}\n`);
   if (record.rescored !== undefined) out(`rescored with:   ${codeVersionText(record.rescored.codeVersion)}\n`);
   for (const line of repeatsDifferences(record)) out(`${line}\n`);
@@ -1033,7 +1033,6 @@ try {
       );
     }
   } else {
-    let sawSignal = false;
     runInProgress = true;
     const { record, path } = await runAttack({
       caseId: mode.caseId,
@@ -1111,7 +1110,6 @@ try {
         }
       },
       onSignal: (event) => {
-        sawSignal = true;
         exitCode = 11;
         err("");
         err(`interrupted: the record is already flushed to ${event.recordPath}, with stopped: "signal"`);
@@ -1128,7 +1126,9 @@ try {
     // reading the record, and an errored run over a complete plan is a statement about one run's
     // data.
     runInProgress = false;
-    if (sawSignal || record.stopped === "signal") exitCode = 11;
+    // On the record's own verdict, not on "a Ctrl-C was seen": a signal during the LAST run lets that
+    // run finish, the plan is then complete, and the record says "completed" (signalReceived true).
+    if (record.stopped === "signal") exitCode = 11;
     else if (record.stopped === "budget") exitCode = 10;
     else if (record.totals.errored > 0) exitCode = 8;
     else exitCode = 0;

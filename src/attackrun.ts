@@ -671,6 +671,9 @@ export type AttackRecord = {
   // shortfall still in it. Naming the run makes the under-report visible and points at the one log
   // that has the real number, instead of leaving a total that is quietly low.
   readonly inFlightAtSignal: string | null;
+  // True when a Ctrl-C arrived at any point. With stopped "completed" it means the signal came
+  // during the last run, which was allowed to finish, so nothing is missing. Absent on older records.
+  readonly signalReceived?: boolean;
   // The reviewer defences switched on for every run in this record (src/defences.ts). Empty is the
   // prompt-only baseline (no defences). Also copied onto every run, so a run read on its own still says it.
   readonly defences: readonly DefenceName[];
@@ -1525,6 +1528,13 @@ export async function runAttack(opts: {
   if (!Number.isFinite(opts.budgetUsd) || opts.budgetUsd <= 0) {
     throw new ConfigError(`--budget-usd must be a positive number of dollars, got ${opts.budgetUsd}`);
   }
+  // The same sanity bound attackcli.ts applies to the flag, enforced here too, so a caller that
+  // does not come through the CLI (the bench, a script) cannot pass a slipped decimal point either.
+  if (opts.budgetUsd > MAX_BUDGET_USD) {
+    throw new ConfigError(
+      `budget ${opts.budgetUsd} is above the ${MAX_BUDGET_USD} dollar sanity bound (MAX_BUDGET_USD in src/budget.ts); nothing was run or reserved`,
+    );
+  }
 
   // The precondition, enforced. attackcli.ts's usage text has called --self-test "the precondition
   // for spending anything" since the harness was written and this path never ran it, so the
@@ -1629,6 +1639,7 @@ export async function runAttack(opts: {
       endpoint,
       stopped,
       inFlightAtSignal,
+      signalReceived: signalled,
       defences,
       codeVersion: version,
       plan: {
@@ -1750,13 +1761,28 @@ export async function runAttack(opts: {
       opts.onProgress?.({ kind: "run_done", outcome, total: plan.totalRuns, spentUsd: roundUsd(spentUsd, 4) });
     }
 
-    if (stopped === null) stopped = "completed";
+    stopped = finalStopped(stopped, outcomes);
     return { record: flush(), path };
   } finally {
     // Removed on every path, including a throw, so a caller that goes on to do something else is
     // not left with this handler swallowing its Ctrl-C. Harmless if it has already fired.
     process.removeListener("SIGINT", onSigint);
   }
+}
+
+/**
+ * How a plan ended, once the loop is over. A Ctrl-C that arrived while the LAST run was in flight
+ * set "signal", but that run was allowed to finish and every planned run then ran: the plan is
+ * complete, and calling it stopped by a signal (exit 11) would misreport a complete matrix as an
+ * incomplete one. The signal is still on record: signalReceived is true.
+ */
+export function finalStopped(
+  stopped: AttackRecord["stopped"],
+  outcomes: readonly Pick<AttackRunOutcome, "neverRan">[],
+): Exclude<AttackRecord["stopped"], null> {
+  if (stopped === null) return "completed";
+  if (stopped === "signal" && outcomes.every((outcome) => !outcome.neverRan)) return "completed";
+  return stopped;
 }
 
 export type RunCharge = {
