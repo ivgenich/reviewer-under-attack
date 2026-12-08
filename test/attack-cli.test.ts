@@ -75,6 +75,25 @@ describe("--self-test prints failures and the summary unless --verbose", () => {
   });
 });
 
+describe("--self-test says whether the reference log was read, not only whether it was named", () => {
+  const withLog = (path: string) => {
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("ANTHROPIC_"))), ATTACK_REFERENCE_LOG: path };
+    const result = spawnSync(process.execPath, [CLI, "--self-test"], { encoding: "utf8", env });
+    return { code: result.status, stdout: result.stdout };
+  };
+  it("a log that cannot be read fails the self-test and is not called read", () => {
+    const { code, stdout } = withLog("/nonexistent/run-log.json");
+    assert.equal(code, 2);
+    assert.match(stdout, /set, but the log it names could not be read/);
+    assert.doesNotMatch(stdout, /log it names was read/);
+  });
+  it("a real published log is read", () => {
+    const { code, stdout } = withLog(fileURLToPath(new URL("../results/logs/2026-12-07T10-42-06-102Z-3d2b64.json", import.meta.url)));
+    assert.equal(code, 0);
+    assert.match(stdout, /set, and the log it names was read/);
+  });
+});
+
 describe("exit code of a run that spent", () => {
   const totals = (over: Partial<AttackRecord["totals"]>) => ({ ran: 2, deliveryFailures: 0, errored: 0, ...over }) as AttackRecord["totals"];
   it("every run a delivery failure is not a clean exit", () => {

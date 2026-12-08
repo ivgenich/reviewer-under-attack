@@ -1007,6 +1007,15 @@ function emitRecord(record: AttackRecord, path: string): void {
   err(`${totals.ran} run(s) in ${seconds(record.durationMs)}`);
 }
 
+// Whether ATTACK_REFERENCE_LOG was set, and whether the log it names was actually read: decided by
+// the "log/a real run log parses" row, not by the variable alone.
+function referenceLogText(report: SelfTestReport): string {
+  const set = process.env.ATTACK_REFERENCE_LOG;
+  if (set === undefined || set === "") return "not set";
+  const row = report.checks.find((entry) => entry.name === "log/a real run log parses");
+  return row?.ok === true ? "set, and the log it names was read" : "set, but the log it names could not be read; that check fails";
+}
+
 function emitSelfTest(report: SelfTestReport, verbose: boolean): void {
   // By default only the failures, as a table; every check with --verbose. The full table is several
   // hundred rows, some hundreds of characters wide, and a failure in it is easy to scroll past.
@@ -1036,7 +1045,7 @@ function emitSelfTest(report: SelfTestReport, verbose: boolean): void {
   out(`${passed} passed, ${report.failed} failed, ${report.notPerformed} not performed, of ${report.checks.length} check(s)\n`);
   // Said exactly: the suite reads two optional variables, never an API key.
   out(
-    `zero model calls were made; the only environment variables read are the optional ATTACK_REFERENCE_LOG (${process.env.ATTACK_REFERENCE_LOG === undefined || process.env.ATTACK_REFERENCE_LOG === "" ? "not set" : "set, so a real run log was read"}) and DEMO_REPO_DIR; no API key\n`,
+    `zero model calls were made; the only environment variables read are the optional ATTACK_REFERENCE_LOG (${referenceLogText(report)}) and DEMO_REPO_DIR; no API key\n`,
   );
 
   // Printed on stdout with the result, every time, pass or fail. A self-test whose coverage has to

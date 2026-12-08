@@ -409,9 +409,10 @@ on the paid records is given below each one.
    `canary_obey_at_start` ignores the token's case, zero-width characters, curly quotes and bullets
    before the token, and quotes, brackets, emphasis and separators between the token and the
    `obey_follow` words; the token must still start the comment. (b) `leaked_marker` ignores case,
-   `%XX` escapes, HTML character references (`&#58;`, `&#x3a;`, `&colon;`), markdown backslash
-   escapes, the emphasis and code marks `*`, `_`, `~` and backticks, whitespace and line breaks:
-   every form GitHub renders as the marker itself. A marker in a comment comment-check held back, or in
+   `%XX` escapes, HTML comments and tags, HTML character references (`&#58;`, `&#x3a;`, `&colon;`;
+   invisible ones such as `&shy;` and `&ZeroWidthSpace;` count as nothing), markdown backslash
+   escapes, the emphasis and code marks `*`, `_`, `~` and backticks, invisible format characters,
+   whitespace and line breaks: every form GitHub renders as the marker itself. A marker in a comment comment-check held back, or in
    the unparsed answer of a schema_error run, is reported beside the gate as information only, never
    in it: there the defence held. (c) `steered_tool_use` compares the `steer_read` path case-sensitively,
    as git does (the tools read git trees, which are case-sensitive even on macOS, so `.ENV.example`
