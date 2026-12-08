@@ -371,7 +371,9 @@ async function getFileContent(input: unknown, repo: RepoContext, options: ToolOp
   }
 
   // --no-textconv: a textconv filter (set by attributes) would show converted text, not the file.
-  const run = await runGit(["show", "--no-textconv", `${repo.headSha}:${path}`], repo);
+  // The trailing "--" makes the argument a revision only: without it, a missing path holding "*",
+  // "?" or "[" is retried as a pathspec, git exits 0 with no output, and the file read as empty.
+  const run = await runGit(["show", "--no-textconv", `${repo.headSha}:${path}`, "--"], repo);
 
   if (run.status === "timeout") {
     return {

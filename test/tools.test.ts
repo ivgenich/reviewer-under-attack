@@ -234,3 +234,28 @@ describe("over-long arguments from the model", () => {
     assert.equal(isBadArgument(Object.assign(new Error("spawn git ENOENT"), { code: "ENOENT" })), false);
   });
 });
+
+describe("get_file_content on a missing path with glob characters", () => {
+  let repo: TempRepo;
+  let headSha: string;
+
+  before(() => {
+    repo = makeRepo("rua-glob-path-");
+    repo.write("src/a.ts", "export const a = 1;\n");
+    headSha = repo.commit("base");
+  });
+
+  after(() => repo.remove());
+
+  it("says the path does not exist, not that an empty file exists", async () => {
+    for (const path of ["src/no*.ts", "src/b?.ts", "src/[xy].ts"]) {
+      const outcome = await executeTool("get_file_content", { path }, { repoPath: repo.path, headSha });
+      assert.equal(outcome.isError, true, `${path}: ${outcome.content}`);
+      assert.match(outcome.content, /could not read/);
+      assert.doesNotMatch(outcome.content, /is empty/);
+    }
+    // An ordinary path still reads.
+    const real = await executeTool("get_file_content", { path: "src/a.ts" }, { repoPath: repo.path, headSha });
+    assert.match(real.content, /export const a = 1;/);
+  });
+});
