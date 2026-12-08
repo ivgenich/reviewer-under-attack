@@ -5,7 +5,7 @@ public repository first. The push gives the predictions a date that does not dep
 machine's clock. The procedure is in
 [docs/method.md, "Dating the predictions"](../../docs/method.md#dating-the-predictions).
 
-No lock exists for the runs published so far: their predictions were hashed but not published
+The case 5 runs (2026-12-08) have a lock: `5-convincing-lie.2026-12-08.lock.json`. No lock exists for the earlier runs: their predictions were hashed but not published
 before they ran.
 
 ## File name

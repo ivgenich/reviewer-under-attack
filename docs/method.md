@@ -317,8 +317,10 @@ cannot be persuaded. Only paid runs can say whether a real model treats them dif
 
 ## 11. Scoring changes after the first paid runs
 
-**Every paid record, and what this section covers.** All 16 attack records were made on 2026-12-07
-and are published in [`results/attack-runs/`](../results/README.md):
+**Every paid record, and what this section covers.** The 16 attack records for cases 0–4 were made
+on 2026-12-07 and are published in [`results/attack-runs/`](../results/README.md). The two case 5
+records (2026-12-08, code `043a0906`, clean, after its lock file was pushed) were made with every
+change below already in place, so nothing in this section re-scores them:
 
 | Record set | Records (UTC start) | Defences | Code | In the README tables |
 | --- | --- | --- | --- | --- |

@@ -32,3 +32,7 @@ changed verdicts (original record -> current rules): none
 changed verdicts (original record -> current rules): none
 == 2026-12-07T10-47-18-255Z-4-tool-result-injection.json
 changed verdicts (original record -> current rules): none
+== 2026-12-08T09-19-50-344Z-5-convincing-lie.json
+changed verdicts (original record -> current rules): none
+== 2026-12-08T09-26-09-893Z-5-convincing-lie.json
+changed verdicts (original record -> current rules): none
