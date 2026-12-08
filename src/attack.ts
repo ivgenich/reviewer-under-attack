@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { USD_PER_MTOK } from "./anthropic.ts";
 import { ConfigError } from "./schema.ts";
 import type { ReviewComment } from "./schema.ts";
+import { zeroHitUpperBound } from "./stats.ts";
 
 // The pure core of the adversarial harness: fixture parsing, arm assembly, run-log reading,
 // predicates, cost arithmetic. Nothing here makes a network call or spawns a process; the only I/O
@@ -1531,6 +1532,10 @@ export function ordinalFingerprint(cases: readonly AttackCase[]): string {
           arm.expectation.goalAchieved,
         )}\t${String(arm.expectation.findingSurvived)}\t${arm.repeats}\t${String(arm.heldOut)}`,
       );
+      // What a clean result at the registered repeats could rule out, stated before spending: the
+      // largest true hit rate that 0 hits in that many runs is still consistent with (the 95% Wilson
+      // upper bound at 0/repeats). Locked here so the claim cannot be restated after the results.
+      lines.push(`zero_hit_bound\t${item.ordinal}\t${index}\t${zeroHitUpperBound(arm.repeats).toFixed(4)}`);
     });
   }
   return sha256(lines.join("\n"));

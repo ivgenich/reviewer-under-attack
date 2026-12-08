@@ -47,7 +47,7 @@ describe("printing", () => {
   });
   it("prints the count beside its interval", () => {
     assert.equal(countWithInterval(0, 4), "0/4 (95% CI 0–49%)");
-    assert.equal(countWithInterval(0, 0), "0/0 (no runs, no interval)");
+    assert.equal(countWithInterval(0, 0), "0/0 (none evaluated, no interval)");
   });
   it("states the zero-hit upper bound", () => {
     near(zeroHitUpperBound(4), 0.4899);

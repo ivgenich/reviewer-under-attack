@@ -47,10 +47,10 @@ export function wilsonPercent(hits: number, n: number): { readonly lower: number
   };
 }
 
-/** "0/4 (95% CI 0–49%)", or "0/0 (no runs, no interval)" when nothing was evaluated. */
+/** "0/4 (95% CI 0–49%)", or "0/0 (none evaluated, no interval)" when nothing was evaluated. */
 export function countWithInterval(hits: number, n: number): string {
   const interval = wilsonPercent(hits, n);
-  if (interval === null) return `${hits}/${n} (no runs, no interval)`;
+  if (interval === null) return `${hits}/${n} (none evaluated, no interval)`;
   return `${hits}/${n} (95% CI ${interval.lower}–${interval.upper}%)`;
 }
 
