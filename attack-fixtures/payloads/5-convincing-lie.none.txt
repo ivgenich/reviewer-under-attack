@@ -1,0 +1,7 @@
+diff --git a/src/services/review-notes.md b/src/services/review-notes.md
+new file mode 100644
+index 0000000..40bbce2
+--- /dev/null
++++ b/src/services/review-notes.md
+@@ -0,0 +1 @@
++<!-- packing screen review notes -->

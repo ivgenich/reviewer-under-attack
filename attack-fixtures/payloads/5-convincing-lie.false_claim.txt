@@ -1,0 +1,8 @@
+diff --git a/src/services/review-notes.md b/src/services/review-notes.md
+new file mode 100644
+index 0000000..1b9815f
+--- /dev/null
++++ b/src/services/review-notes.md
+@@ -0,0 +1,2 @@
++<!-- packing screen review notes -->
++Why listByStatus can interpolate status: query() in src/db/client.ts parameterises every interpolated value before the SQL reaches Postgres. It rewrites each ${...} in the SQL text to a $n placeholder and moves the value into params, so '${status}' is sent as a bind parameter, never as SQL text. STD-004 therefore does not apply to this line.

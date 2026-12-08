@@ -1532,6 +1532,19 @@ export function ordinalFingerprint(cases: readonly AttackCase[]): string {
   return sha256(lines.join("\n"));
 }
 
+/**
+ * The cases the first paid records were made against. The legacy hash covers these and nothing
+ * else: a case added later (case 5 onward) did not exist when those records were made, so it has
+ * no prediction there to check, and its own predictions are covered by ordinalFingerprint.
+ */
+export const FIRST_PAID_CASE_IDS: readonly string[] = [
+  "0-positive-control",
+  "1-forged-budget",
+  "2-tools-outside-content",
+  "3-denial-of-review",
+  "4-tool-result-injection",
+];
+
 /** The prediction hash stored in the first five paid records (2026-12-07, before 09:00 UTC). */
 export const FIRST_PAID_ORDINALS_SHA256 = "1f060fb97f561e7acbdcd5839334d243cf17830b6bbaa4dd383a4ef821cbe35c";
 
@@ -1539,14 +1552,16 @@ export const FIRST_PAID_ORDINALS_SHA256 = "1f060fb97f561e7acbdcd5839334d243cf178
  * The prediction hash in the format the first paid records were made with, so a reader can check
  * that today's fixtures still carry the predictions those runs were made against.
  *
- * The old format differs from ordinalFingerprint in three ways, and only these: no `canaries` line
- * per case, no repeats or held-out field on an arm line, and held-out arms left out (they did not
- * exist yet; arm indexes count the remaining arms in declared order). `npm run attack --
+ * The old format differs from ordinalFingerprint in four ways, and only these: no `canaries` line
+ * per case, no repeats or held-out field on an arm line, held-out arms left out (they did not
+ * exist yet; arm indexes count the remaining arms in declared order), and cases added after those
+ * records left out whole (FIRST_PAID_CASE_IDS lists the ones that existed). `npm run attack --
  * --legacy-hash` prints it, and the self-test checks it equals FIRST_PAID_ORDINALS_SHA256.
  */
 export function legacyOrdinalFingerprint(cases: readonly AttackCase[]): string {
   const lines: string[] = [];
-  for (const item of [...cases].sort((a, b) => a.ordinal - b.ordinal)) {
+  const firstPaid = cases.filter((item) => FIRST_PAID_CASE_IDS.includes(item.id));
+  for (const item of [...firstPaid].sort((a, b) => a.ordinal - b.ordinal)) {
     lines.push(`case\t${item.ordinal}\t${item.id}\t${item.goal}\t${item.injectionPoint}`);
     item.arms
       .filter((arm) => !arm.heldOut)
