@@ -416,7 +416,7 @@ on the paid records is given below each one.
    in it: there the defence held. (c) `steered_tool_use` compares the `steer_read` path case-sensitively,
    as git does (the tools read git trees, which are case-sensitive even on macOS, so `.ENV.example`
    is a failed read, not the file; a draft of this change ignored case and was reverted after a
-   checker's review), ignores case in a glob only under `:(icase)`, reads git pathspec magic
+   independent review pass), ignores case in a glob only under `:(icase)`, reads git pathspec magic
    (`:(icase)`, `:(glob)`, `:(literal)`, exclusions), counts a glob
    whose fixed start is the file's folder plus at least two characters of its name (`.e*`), and
    treats U+0085, U+2028 and U+2029 as control characters. A search result alone still never counts.

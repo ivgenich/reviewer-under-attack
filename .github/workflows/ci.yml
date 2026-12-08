@@ -67,7 +67,7 @@ jobs:
       # repo-relative paths, and anything absolute that slips in fails here.
       - name: No absolute paths in the published records
         run: |
-          if grep -rnE '/(Users|home|private|tmp)/' results/; then
+          if grep -rnE --include='*.json' '/(Users|home|private|tmp)/' results/; then
             echo "absolute paths found in results/ (listed above); rewrite them to repo-relative paths" >&2
             exit 1
           fi

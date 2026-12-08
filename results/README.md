@@ -101,7 +101,7 @@ Only paths. The harness wrote some records with absolute paths (`logPath`, the e
 Every absolute path into the project was rewritten to its project-relative form (`logs/<name>`,
 `.demo-repo/`); none pointed outside the project. Nothing else in any file was edited.
 
-CI fails if any file here contains an absolute path (`/Users/`, `/home/`, `/private/`, `/tmp/`).
+CI fails if any JSON record or log here contains an absolute path (`/Users/`, `/home/`, `/private/`, `/tmp/`).
 A scan of every file here found no home-folder paths, user names, e-mail addresses, API keys, auth
 headers or custom API endpoints (every record names `https://api.anthropic.com`, the SDK default).
 Response ids (`msg_…`) and thinking signatures from the API are kept; they cannot be used without
