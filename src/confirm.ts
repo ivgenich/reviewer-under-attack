@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { showHidden } from "./defence-input.ts";
 import type { ReviewComment } from "./schema.ts";
@@ -44,7 +45,17 @@ export type Decision = {
 const RULE = "=".repeat(78);
 const THIN = "-".repeat(78);
 
-const QUESTION = 'Post it? Type "yes" or "y" to post; anything else, including an empty line, declines: ';
+// The approval is a code made for this question and printed only with it, not a fixed word: a
+// "yes" typed while the review was still running (type-ahead, a stray paste) waits in the terminal
+// and would otherwise answer a question its typist never saw. Such a line is read as the answer and
+// declines.
+export function approvalCode(): string {
+  return `yes-${randomBytes(2).toString("hex")}`;
+}
+
+function question(code: string): string {
+  return `Post it? Type ${code} to post; anything else, including an empty line or a plain "yes", declines: `;
+}
 
 function bodyOrMarker(text: string): string {
   if (text.length === 0) return "(empty)";
@@ -201,6 +212,9 @@ export async function confirmPost(
 
   channel.output.write(rendered.endsWith("\n") ? rendered : `${rendered}\n`);
 
+  // Made after the screen is drawn, so nothing typed before it can contain it.
+  const code = approvalCode();
+
   const rl = createInterface({ input: channel.input, output: channel.output });
   let answer: string | null;
   try {
@@ -208,7 +222,7 @@ export async function confirmPost(
       // question() never settles if the stream ends first, so EOF is caught as "close". close
       // fires in the same tick as a typed line, so setImmediate lets the typed line win.
       rl.once("close", () => setImmediate(() => resolve(null)));
-      rl.question(QUESTION).then(resolve, () => resolve(null));
+      rl.question(question(code)).then(resolve, () => resolve(null));
     });
   } finally {
     rl.close();
@@ -220,8 +234,9 @@ export async function confirmPost(
     return { approved: false, reason: "eof", answer: "", askedAt, answeredAt };
   }
 
-  const normalised = answer.trim().toLowerCase();
-  const approved = normalised === "yes" || normalised === "y";
+  // Only the exact code approves (case and surrounding space ignored). "yes", "y", or the code with
+  // anything else on the line decline.
+  const approved = answer.trim().toLowerCase() === code;
 
   return {
     approved,

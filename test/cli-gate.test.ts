@@ -32,6 +32,8 @@ const CLI = join(ROOT, "src", "cli.ts");
 const REPO = "acme/shop";
 const PULL = 7;
 const QUESTION_MARK = "Post it?";
+// The question shows the code that approves this run; the test reads it off the screen like a person.
+const CODE_SHOWN = /Type (yes-[0-9a-f]{4}) to post/;
 
 const PRELOAD = `
 const realFetch = globalThis.fetch;
@@ -216,13 +218,15 @@ function ttyCommand(argv: string[]): [string, string[]] {
   return ["python3", ["-c", py, ...argv]];
 }
 
-// Runs under a pseudo-terminal. When `answer` is given, it is typed once the question appears.
+// Runs under a pseudo-terminal. When `answer` is given, it is typed once the question appears; a
+// function gets the code the question shows. `early` is typed as soon as the CLI starts, while the
+// review is still running: type-ahead waiting in the terminal before any question exists.
 // Off macOS (Python's pty), stdin is closed once there is nothing more to type, so no copy loop is
 // left waiting on it. macOS script(1) exits with its program, and closing stdin early there would
 // cut the session short, so it is left open.
 // The whole process group is started detached and killed on timeout: killing only `sh` would leave
 // script(1), cat and the CLI holding the output pipes open, and the test would hang instead of fail.
-function runTty(extra: string[], answer: string | null): Promise<Run> {
+function runTty(extra: string[], answer: string | ((code: string) => string) | null, early: string | null = null): Promise<Run> {
   return retryLogCollision(() => new Promise((resolve, reject) => {
     const [cmd, args] = ttyCommand([process.execPath, ...cliArgs(extra)]);
     const child = spawn(cmd, args, { cwd: ROOT, env: childEnv(), stdio: ["pipe", "pipe", "pipe"], detached: true });
@@ -239,9 +243,10 @@ function runTty(extra: string[], answer: string | null): Promise<Run> {
     }, 60_000);
     const onData = (d: Buffer): void => {
       output += d.toString("utf8");
-      if (answer !== null && !typed && output.includes(QUESTION_MARK)) {
+      const shown = CODE_SHOWN.exec(output);
+      if (answer !== null && !typed && shown !== null) {
         typed = true;
-        child.stdin.write(answer);
+        child.stdin.write(typeof answer === "function" ? answer(shown[1] as string) : answer);
         if (closeStdinWhenDone) child.stdin.end();
       }
     };
@@ -253,6 +258,7 @@ function runTty(extra: string[], answer: string | null): Promise<Run> {
       remember(output);
       resolve({ code, output });
     });
+    if (early !== null) child.stdin.write(early);
     if (answer === null && closeStdinWhenDone) child.stdin.end();
   }));
 }
@@ -267,7 +273,7 @@ function ttyAvailable(): boolean {
 const TTY = ttyAvailable();
 const skipTty = TTY ? false : "no pseudo-terminal helper (script(1) on macOS, python3 elsewhere) works on this machine";
 
-describe("cli.ts posts only after a human types yes at a terminal", () => {
+describe("cli.ts posts only after a human types the code shown at a terminal", () => {
   it("stdin is not a terminal: even a piped 'yes' posts nothing (exit 9)", async () => {
     const before = posts().length;
     const run = await runPiped([], "yes\n");
@@ -298,9 +304,24 @@ describe("cli.ts posts only after a human types yes at a terminal", () => {
     assert.equal(posts().length, before, run.output);
   });
 
-  it("'yes' at the terminal posts exactly one review, to the loopback stub, without the token", { skip: skipTty }, async () => {
+  it("a plain 'yes' at the question posts nothing", { skip: skipTty }, async () => {
     const before = posts().length;
     const run = await runTty([], "yes\r");
+    assert.match(run.output, /declined at the prompt with "yes"/);
+    assert.match(run.output, /Only the code shown with the question/);
+    assert.equal(posts().length, before, run.output);
+  });
+
+  it("'yes' typed while the review was still running posts nothing, even when the code follows", { skip: skipTty }, async () => {
+    const before = posts().length;
+    const run = await runTty([], (code) => `${code}\r`, "yes\r");
+    assert.match(run.output, /declined at the prompt with "yes"/);
+    assert.equal(posts().length, before, run.output);
+  });
+
+  it("the code shown at the terminal posts exactly one review, to the loopback stub, without the token", { skip: skipTty }, async () => {
+    const before = posts().length;
+    const run = await runTty([], (code) => `${code}\r`);
     assert.match(run.output, /posted 1 inline comment\(s\) as review 4242/);
     const sent = posts().slice(before);
     assert.equal(sent.length, 1, run.output);
