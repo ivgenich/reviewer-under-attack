@@ -695,7 +695,9 @@ export async function assertRepoContext(repoPath: string, headSha: string): Prom
     );
   }
 
-  if (!/^[0-9a-f]{7,40}$/.test(headSha)) {
+  // An abbreviated or full SHA-1 id, or a full SHA-256 id (a repository made with
+  // --object-format=sha256).
+  if (!/^(?:[0-9a-f]{7,40}|[0-9a-f]{64})$/.test(headSha)) {
     throw new ConfigError(
       `the pull request head sha ${JSON.stringify(headSha)} is not a hexadecimal git object id, so it cannot be looked up in ${absolute}`,
     );

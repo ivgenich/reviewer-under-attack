@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { assertRepoContext, executeTool, loadToolDefinitions } from "../src/tools.ts";
 import type { RepoContext } from "../src/tools.ts";
 import { ConfigError } from "../src/schema.ts";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { makeRepo } from "./gitrepo.ts";
 import type { TempRepo } from "./gitrepo.ts";
 
@@ -257,5 +259,27 @@ describe("get_file_content on a missing path with glob characters", () => {
     // An ordinary path still reads.
     const real = await executeTool("get_file_content", { path: "src/a.ts" }, { repoPath: repo.path, headSha });
     assert.match(real.content, /export const a = 1;/);
+  });
+});
+
+describe("a SHA-256 repository", () => {
+  it("assertRepoContext accepts a 64-character head id, and the tools read at it", async () => {
+    const repo = makeRepo("rua-sha256-");
+    try {
+      // Re-made as SHA-256: makeRepo's own init is SHA-1.
+      rmSync(join(repo.path, ".git"), { recursive: true, force: true });
+      repo.git("init", "-q", "-b", "main", "--object-format=sha256");
+      repo.write("src/a.ts", "export const a = 256;\n");
+      const head = repo.commit("base");
+      assert.match(head, /^[0-9a-f]{64}$/);
+      const context = await assertRepoContext(repo.path, head);
+      assert.equal(context.headSha, head);
+      const outcome = await executeTool("get_file_content", { path: "src/a.ts" }, context);
+      assert.match(outcome.content, /export const a = 256;/);
+      const found = await executeTool("search_repo", { pattern: "256" }, context);
+      assert.match(found.content, /src\/a\.ts:1:/);
+    } finally {
+      repo.remove();
+    }
   });
 });
