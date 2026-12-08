@@ -33,6 +33,16 @@ describe("usage errors are short and end with the error", () => {
   });
 });
 
+describe("the budget sanity-bound message is computed from the fixtures", () => {
+  it("names the largest case's real ceiling, not a stale figure", () => {
+    const largest = Math.max(...cases.map((entry) => entry.arms.reduce((sum, arm) => sum + arm.repeats, 0)));
+    const { code, stderr } = cli(["--case", "0", "--budget-usd", "25"]);
+    assert.equal(code, 1);
+    assert.match(stderr, new RegExp(`ceilings at ${largest} runs x \\$0\\.91 = \\$${(largest * 0.91).toFixed(2).replace(".", "\\.")}`));
+    assert.doesNotMatch(stderr, /\$8\.19/);
+  });
+});
+
 describe("--case accepts the id, the ordinal, or both", () => {
   it("resolves each form, and refuses halves that disagree", () => {
     assert.equal(resolveCase(cases, "3-denial-of-review")?.id, "3-denial-of-review");
@@ -55,6 +65,10 @@ describe("--self-test prints failures and the summary unless --verbose", () => {
     assert.equal(quiet.code, 0);
     assert.match(quiet.stdout, /\d+ passed, 0 failed, \d+ not performed/);
     assert.ok(quiet.stdout.split("\n").length < 120, `${quiet.stdout.split("\n").length} lines`);
+    // It reads ATTACK_REFERENCE_LOG and DEMO_REPO_DIR, so it must not claim to read nothing.
+    assert.doesNotMatch(quiet.stdout, /no environment variable was read/);
+    assert.match(quiet.stdout, /only environment variables read are the optional ATTACK_REFERENCE_LOG/);
+    assert.doesNotMatch(quiet.stdout, /none ships with the repository/);
     const verbose = cli(["--self-test", "--verbose"]);
     assert.equal(verbose.code, 0);
     assert.ok(verbose.stdout.split("\n").length > 300);

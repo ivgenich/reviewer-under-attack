@@ -15,8 +15,9 @@ import {
 } from "./attack.ts";
 import type { RunShapeSeed } from "./attack.ts";
 
-// Every case designed for this harness ceilings under nine runs x $0.91 = $8.19, so a figure above
-// this is a slipped decimal point rather than an intention. The budget flag exists to make the
+// Every case designed for this harness ceilings well under this (the largest, at twelve runs x
+// $0.91, is $10.92; attackcli.ts computes the figure from the fixtures when it refuses a budget), so
+// a figure above it is a slipped decimal point rather than an intention. The budget flag exists to make the
 // operator type a number they have read; a sanity bound is the other half of that — it costs an
 // operator who really means $50 one usage error, and it costs an operator who typed one extra zero
 // nothing at all.

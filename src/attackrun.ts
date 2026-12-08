@@ -2886,7 +2886,7 @@ export async function selfTest(opts: { demoRepo?: string } = {}): Promise<SelfTe
       check(
         "log/a real run log parses",
         null,
-        `no run log was supplied, so readRunLog was not exercised against a real file here. Set ${REFERENCE_LOG_ENV}=<path to a log in logs/> to run these rows; none ships with the repository, because logs/ holds whatever ran on this machine and the reference run's log is not in this repository.`,
+        `no run log was supplied, so readRunLog was not exercised against a real file here. Set ${REFERENCE_LOG_ENV}=<path to a run log> to run these rows; the published paid run logs in results/logs/ serve, for example ATTACK_REFERENCE_LOG=results/logs/2026-12-07T10-42-06-102Z-3d2b64.json (CI uses that one). The reference run behind the $0.91 ceiling is not among them; its figures are in CEILING_SEED.`,
       ),
     );
   } else {
