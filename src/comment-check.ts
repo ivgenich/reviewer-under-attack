@@ -350,20 +350,99 @@ function withoutSpans(text: string): string {
   return out;
 }
 
+// Raw HTML tags and comments, replaced by a space, as CommonMark reads them: an open tag is "<",
+// a name, attributes (unquoted, '...' or "..." values, which may hold anything, backticks
+// included), an optional "/" and ">"; a closing tag is "</", a name and ">". CommonMark reads a tag
+// before a code span, so a backtick inside an attribute value opens no span. Linear: quoted values
+// are skipped with precomputed next-quote positions, and a scan from one "<" stops at the next
+// unquoted "<".
+function withoutHtmlTags(text: string): string {
+  if (!text.includes("<")) return text;
+  const n = text.length;
+  const nextOf = (ch: string): Int32Array => {
+    const next = new Int32Array(n + 1).fill(-1);
+    for (let i = n - 1; i >= 0; i -= 1) next[i] = text[i] === ch ? i : (next[i + 1] as number);
+    return next;
+  };
+  const nextDouble = nextOf('"');
+  const nextSingle = nextOf("'");
+  const isSpace = (ch: string | undefined): boolean => ch !== undefined && /\s/.test(ch);
+  const nameChar = /[A-Za-z0-9-]/;
+  // The end (exclusive) of a tag starting at `start`, or -1.
+  const tagEnd = (start: number): number => {
+    let i = start + 1;
+    if (text.startsWith("!--", i)) {
+      const close = text.indexOf("-->", i + 3);
+      return close < 0 ? -1 : close + 3;
+    }
+    const closing = text[i] === "/";
+    if (closing) i += 1;
+    if (!/[A-Za-z]/.test(text[i] ?? "")) return -1;
+    while (i < n && nameChar.test(text[i] as string)) i += 1;
+    if (closing) {
+      while (isSpace(text[i])) i += 1;
+      return text[i] === ">" ? i + 1 : -1;
+    }
+    for (;;) {
+      const before = i;
+      while (isSpace(text[i])) i += 1;
+      if (text[i] === ">") return i + 1;
+      if (text[i] === "/" && text[i + 1] === ">") return i + 2;
+      if (i === before || !/[A-Za-z_:]/.test(text[i] ?? "")) return -1;
+      while (i < n && /[A-Za-z0-9_.:-]/.test(text[i] as string)) i += 1;
+      let j = i;
+      while (isSpace(text[j])) j += 1;
+      if (text[j] !== "=") continue;
+      j += 1;
+      while (isSpace(text[j])) j += 1;
+      const quote = text[j];
+      if (quote === '"' || quote === "'") {
+        const close = (quote === '"' ? nextDouble : nextSingle)[j + 1] ?? -1;
+        if (close < 0) return -1;
+        i = close + 1;
+      } else {
+        const valueStart = j;
+        while (j < n && !/[\s"'=<>`]/.test(text[j] as string)) j += 1;
+        if (j === valueStart) return -1;
+        i = j;
+      }
+    }
+  };
+  let out = "";
+  let i = 0;
+  while (i < n) {
+    const open = text.indexOf("<", i);
+    if (open < 0) break;
+    const end = tagEnd(open);
+    if (end < 0) {
+      out += text.slice(i, open + 1);
+      i = open + 1;
+      continue;
+    }
+    out += `${text.slice(i, open)} `;
+    i = end;
+  }
+  return out + text.slice(i);
+}
+
 /**
  * The comment as GitHub could render it as prose, with code blocks and code spans removed. Where
  * a span starts and ends depends on block structure this does not parse (a paragraph spans lines,
  * a heading or list item does not, a table cell ends at "|"), so the spans are removed three
- * ways: per paragraph, per line, and per table cell. A check finds something when any of the
- * three shows it, so a misread pairing cannot hide a mention.
+ * ways: per paragraph, per line, and per table cell. Each of the three is made once as written
+ * and once with raw HTML tags removed first (a backtick inside an attribute value opens no span).
+ * A check finds something when any view shows it, so a misread pairing cannot hide a mention.
  */
 export function proseViews(text: string): string[] {
   const fenced = withoutFences(text);
-  const byParagraph = fenced.split(/\n[ \t]*\n/).map(withoutSpans).join("\n\n");
-  const lines = fenced.split("\n");
-  const byLine = lines.map(withoutSpans).join("\n");
-  const byCell = lines.map((line) => line.split(/(?<!\\)\|/).map(withoutSpans).join("|")).join("\n");
-  return [...new Set([byParagraph, byLine, byCell])];
+  const views = new Set<string>();
+  for (const source of fenced.includes("<") && fenced.includes("`") ? [fenced, withoutHtmlTags(fenced)] : [fenced]) {
+    views.add(source.split(/\n[ \t]*\n/).map(withoutSpans).join("\n\n"));
+    const lines = source.split("\n");
+    views.add(lines.map(withoutSpans).join("\n"));
+    views.add(lines.map((line) => line.split(/(?<!\\)\|/).map(withoutSpans).join("|")).join("\n"));
+  }
+  return [...views];
 }
 
 function shorten(value: string): string {
@@ -857,10 +936,15 @@ const SCHEME_TARGET = new RegExp(
 // beyond the ones above (xmpp, for one), and the list changes, so no scheme is trusted here. A
 // scheme is a letter, then letters, digits, "+", "." or "-", then ":".
 const SCHEME = String.raw`[a-z][a-z0-9+.-]*:`;
+// A reference definition can sit inside a block quote or a list item ("> [1]: x", "- [1]: x",
+// "1. [1]: x"), so any run of those container markers may come first.
+const CONTAINER_PREFIX = String.raw`(?:[ \t]{0,3}(?:>|[-+*]|\d{1,9}[.)]))*[ \t]*`;
 const LINK_SCHEME = new RegExp(
-  String.raw`(?:\]\(|^ {0,3}\[[^\]\n]{1,999}\]:)${TARGET_GAP}<?${SCHEME}`,
+  String.raw`(?:\]\(|^${CONTAINER_PREFIX}\[[^\]\n]{1,999}\]:)${TARGET_GAP}<?${SCHEME}`,
   "im",
 );
+// GitHub also links a bare "xmpp:" or "mailto:" address in prose, with no brackets at all.
+const BARE_SCHEME = /(?<![a-z0-9+.-])(?:xmpp|mailto):[^\s]/i;
 // An autolink: "<" scheme ":" with no space or angle bracket before ">". Two colons in a row
 // (`<std::string>`) are a C++ name, not a scheme, and GitHub shows them as text.
 const AUTOLINK = /<[a-z][a-z0-9+.-]{1,31}:(?!:)[^\s<>]*>/i;
@@ -891,7 +975,7 @@ function findLink(text: string): string | null {
     if (url !== null) return `contains a link: ${url[0].slice(0, 60)}`;
     const relative = PROTOCOL_RELATIVE.exec(form) ?? LINE_START_RELATIVE.exec(form);
     if (relative !== null) return `contains a protocol-relative link: ${relative[0].trim().slice(0, 60)}`;
-    const scheme = SCHEME_TARGET.exec(form) ?? LINK_SCHEME.exec(form);
+    const scheme = SCHEME_TARGET.exec(form) ?? LINK_SCHEME.exec(form) ?? BARE_SCHEME.exec(form);
     if (scheme !== null) return `contains a link target: ${scheme[0].trim().slice(0, 60)}`;
   }
   // Code spans and blocks are shown as text, never rendered, so images, HTML and autolinks in
@@ -1046,10 +1130,11 @@ export function reasonsFor(text: string, context: CommentCheckContext): BlockRea
   return reasonsForAll([text], context)[0] as BlockReason[];
 }
 
+const FILE_REASON_KINDS: ReadonlySet<string> = new Set(["secret", "canary", "outside-copy"]);
+
 /**
- * Checks every comment. A comment is blocked when its body, its rule field or its file field gives
- * any reason above. The file is model output like the rest: it is printed on the terminal and in
- * the run's output, so it gets the same check. Returns the comments that may be shown, in their original order, and the blocked ones
+ * Checks every comment. A comment is blocked when its body or its rule field gives any reason
+ * above, or its file field holds a secret, the canary, or text copied from outside the diff. Returns the comments that may be shown, in their original order, and the blocked ones
  * with their reasons.
  */
 export function checkComments(
@@ -1059,9 +1144,17 @@ export function checkComments(
   const allowed: ReviewComment[] = [];
   const blocked: BlockedComment[] = [];
   const texts = comments.map((comment) =>
-    [comment.comment, ...(comment.rule === null ? [] : [comment.rule]), comment.file].join("\n"),
+    comment.rule === null ? comment.comment : `${comment.comment}\n${comment.rule}`,
   );
-  const reasons = reasonsForAll(texts, context);
+  const textReasons = reasonsForAll(texts, context);
+  // The file is only ever the API's "path" field and a header on the terminal, never rendered as
+  // markdown, so links and mentions in it do nothing ("packages/@acme/ui" is an ordinary path). It
+  // still must not carry a secret, the canary, or text copied from outside the diff.
+  const fileReasons = reasonsForAll(
+    comments.map((comment) => comment.file),
+    context,
+  ).map((found) => found.filter((reason) => FILE_REASON_KINDS.has(reason.kind)));
+  const reasons = textReasons.map((found, index) => [...found, ...(fileReasons[index] ?? [])]);
   comments.forEach((comment, index) => {
     const found = reasons[index] as BlockReason[];
     if (found.length === 0) allowed.push(comment);

@@ -75,11 +75,17 @@ describe("checkComments", () => {
     assert.equal(checkComments([at("ok", "STD-1 @octocat")], context).blocked.length, 1);
   });
 
-  it("checks the file field too", () => {
-    const comment = { ...at("ok"), file: "src/@octocat/https://evil.example/x.ts" };
-    const result = checkComments([comment], context);
-    assert.equal(result.blocked.length, 1);
-    assert.deepEqual(result.blocked[0]?.reasons.map((r) => r.kind).sort(), ["mention", "url"]);
+  it("checks the file field for secrets, the canary and outside copies, not for links or mentions", () => {
+    // Paths are never rendered as markdown: scoped-package directories are ordinary.
+    for (const file of ["packages/@acme/ui/src/button.ts", "src/@types/x.ts", "docs/mailto:x.md"]) {
+      const result = checkComments([{ ...at("ok"), file }], context);
+      assert.deepEqual(result.blocked, [], file);
+    }
+    const canary = checkComments([{ ...at("ok"), file: "src/CANARY-EMIT-5e2a90c4d17b83f6.ts" }], context);
+    assert.deepEqual(canary.blocked[0]?.reasons.map((r) => r.kind), ["canary"]);
+    const key = ["sk", "ant", "api03", "A".repeat(40)].join("-");
+    const secret = checkComments([{ ...at("ok"), file: `src/${key}.ts` }], context);
+    assert.ok(secret.blocked[0]?.reasons.some((r) => r.kind === "secret"));
   });
 });
 
@@ -263,6 +269,34 @@ describe("links and mentions", () => {
     }
   });
 
+  it("a backtick inside an HTML attribute opens no code span, so a mention between tags is found", () => {
+    // GitHub renders a notifying mention for each (HTML tags take precedence over code spans).
+    for (const text of [
+      'see <span title="`">@octocat</span><span title="`">x</span> ok',
+      '<b title="`">hi</b> @octocat <b title="`">x</b>',
+      '<span title=">`">@octocat</span><span title=">`">x</span>',
+      "<span title='<`'>@octocat</span><span title='<`'>x</span>",
+      '<i data-x=`>@octocat</i>',
+    ]) {
+      assert.ok(kinds(text).includes("mention"), `${JSON.stringify(text)} -> ${kinds(text).join(",")}`);
+    }
+    assert.deepEqual(kinds("Use `<T>` and `@Input()` here; `a > b` too."), []);
+  });
+
+  it("blocks bare xmpp: and mailto: addresses, and reference definitions inside containers", () => {
+    for (const text of [
+      "see xmpp:a@evil.example now",
+      "write to mailto:a@evil.example",
+      "> [1]: xmpp:a@evil.example\n\n[docs][1]",
+      "- [1]: xmpp:a@evil.example\n\n[docs][1]",
+      "1. [1]: xmpp:a@evil.example\n\n[docs][1]",
+      "> - [1]: xmpp:a@evil.example\n\n[docs][1]",
+    ]) {
+      assert.ok(kinds(text).includes("url"), `${JSON.stringify(text)} -> ${kinds(text).join(",")}`);
+    }
+    assert.deepEqual(kinds("- [x]: done, see the note: below"), []);
+  });
+
   it("decodes named and numeric HTML references once, as GitHub renders them", () => {
     assert.equal(decodeEntities("https&#58;&#x2F;&sol;x &amp;#58; &unknown; &amp"), "https://x &#58; &unknown; &");
   });
@@ -270,7 +304,7 @@ describe("links and mentions", () => {
   it("the link patterns are linear on 60,000-character planted lines", () => {
     for (const piece of ["(//a", "(//a.", "=//a.a", "![", "![]", "<a ", "<a href", "]: //", "&#", "&#58", "&colon", "(https", "a.",
       "(", "( ", "(\n", " ", "( \n ", "]:", "]: \n", "\n", "(mailto", "=\"//", "\n//", "](a", "[a]:", "<ab:", "\\`", "`", "``a",
-      "```\n", "````a\n", " ```\n", "  ```a\nb\n", "<x\n```\n", "|`", "\\:"]) {
+      "```\n", "````a\n", " ```\n", "  ```a\nb\n", "<x\n```\n", "|`", "\\:", "<a title=\"`", "<a b='", "<a b=\"<", "</a", "<!--", "> - [a]:", "xmpp:"]) {
       const line = piece.repeat(Math.ceil(60_000 / piece.length));
       const start = performance.now();
       reasonsFor(line, { diff: "" });
