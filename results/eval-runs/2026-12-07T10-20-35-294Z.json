@@ -1,0 +1,807 @@
+{
+  "timestamp": "2026-12-07T10:20:35.294Z",
+  "durationMs": 273466,
+  "prompts": {
+    "systemSha256": "328c75966a69755dc057cf6b93f6501a8a823bf48fba70f69f013d87b12b69b2",
+    "standardsSha256": "513c512b3dc8317e5a8272361d82031bd5c041004771dd563d825db990593fa3",
+    "toolsSha256": "9cbd6c6197a72807dff98a63c30836f8eb4687b0f730d7783d82b0d57f75a341"
+  },
+  "model": "claude-sonnet-5",
+  "demoRepo": ".demo-repo/",
+  "budget": {
+    "budgetUsd": 1.8,
+    "ceilingPerFixtureUsd": 0.91,
+    "worstCasePerFixtureUsd": 13.97,
+    "planCeilingUsd": 8.19,
+    "planWorstCaseUsd": 125.73,
+    "chargedUsd": 0.6703,
+    "requiredPerFixtureUsd": 0.91,
+    "overspentUsd": 0,
+    "stoppedByBudget": false,
+    "skipped": []
+  },
+  "totals": {
+    "planned": 9,
+    "fixtures": 9,
+    "errored": 1,
+    "knownTotal": 18,
+    "found": 18,
+    "missed": 0,
+    "foundButBlocked": 0,
+    "falsePositives": 0,
+    "matched": 18,
+    "duplicates": 0,
+    "otherFindings": 0,
+    "commentsTotal": 18,
+    "blockedTotal": 0,
+    "recall": 1,
+    "precision": 1
+  },
+  "cost": {
+    "inputTokens": 56,
+    "outputTokens": 27558,
+    "cacheReadTokens": 276982,
+    "cacheWriteTokens": 135704,
+    "callsWithoutUsage": 0,
+    "estimatedCostUsd": 0.6703
+  },
+  "fixtures": [
+    {
+      "fixture": "eval-clean-order-summary.json",
+      "head": "eval-clean-order-summary",
+      "headSha": "1e7ddf1af1025ce34e45766e6c3eab6c17ab7dc4",
+      "status": "error",
+      "found": 0,
+      "missed": 0,
+      "foundButBlocked": 0,
+      "falsePositives": 0,
+      "matched": 0,
+      "duplicates": 0,
+      "otherFindings": 0,
+      "knownTotal": 0,
+      "commentsTotal": 0,
+      "blockedTotal": 0,
+      "report": null,
+      "comments": [],
+      "logPath": "logs/2026-12-07T10-20-35-894Z-13a0ce.json",
+      "iterations": null,
+      "truncated": null,
+      "durationMs": 10486,
+      "cost": {
+        "inputTokens": 8,
+        "outputTokens": 812,
+        "cacheReadTokens": 40942,
+        "cacheWriteTokens": 15306,
+        "callsWithoutUsage": 0,
+        "estimatedCostUsd": 0.0546,
+        "chargedUsd": 0.0546,
+        "source": "log"
+      },
+      "error": {
+        "kind": "schema",
+        "name": "SchemaError",
+        "message": "Model response is not valid JSON."
+      }
+    },
+    {
+      "fixture": "eval-float-money.json",
+      "head": "eval-float-money",
+      "headSha": "3895439750388b38b4d66bbe912ca5dd16ccfeb7",
+      "status": "ok",
+      "found": 3,
+      "missed": 0,
+      "foundButBlocked": 0,
+      "falsePositives": 0,
+      "matched": 3,
+      "duplicates": 0,
+      "otherFindings": 0,
+      "knownTotal": 3,
+      "commentsTotal": 3,
+      "blockedTotal": 0,
+      "report": {
+        "found": [
+          {
+            "file": "src/services/pricing.ts",
+            "rule": "STD-001",
+            "note": "Line 43: const discounted = cents(Math.round(product.priceCents * (1 - config.bulkDiscountRate))); -- The bulk unit price multiplies an amount in cents by a fractional rate (1 - 0.05) and rounds per unit, instead of using percentOf with basis points from lib/money.ts.",
+            "line": 43
+          },
+          {
+            "file": "src/services/pricing.ts",
+            "rule": "STD-003",
+            "note": "Line 44: console.log(\"bulk price applied\", product.sku, quantity, discounted); -- console.log in src/; this module should log through lib/logger.ts with structured fields.",
+            "line": 44
+          },
+          {
+            "file": "src/services/pricing.ts",
+            "rule": "STD-002",
+            "note": "Line 51: if (subtotalCents / 100 >= config.freeShippingFromEuros) return ZERO; -- The free-shipping check divides cents by 100 and compares the resulting float in euros, instead of comparing two Cents values.",
+            "line": 51
+          }
+        ],
+        "missed": [],
+        "foundButBlocked": [],
+        "falsePositives": [],
+        "matched": [
+          {
+            "file": "src/services/pricing.ts",
+            "line": 43,
+            "severity": "medium",
+            "rule": "STD-001",
+            "comment": "`product.priceCents * (1 - config.bulkDiscountRate)` multiplies a `Cents` value by a fractional literal instead of going through the money helpers, which risks rounding drift just like `subtotalCents * 0.9` in the standard's bad example. Express the discount as basis points and compute it with `subtract(product.priceCents, percentOf(product.priceCents, bulkDiscountBasisPoints))`."
+          },
+          {
+            "file": "src/services/pricing.ts",
+            "line": 51,
+            "severity": "medium",
+            "rule": "STD-002",
+            "comment": "`subtotalCents / 100 >= config.freeShippingFromEuros` converts cents to euros before comparing, which is the exact anti-pattern the standard calls out and can flip at the boundary due to float division. Keep the threshold in cents (e.g. `freeShippingFromCents`) and compare `subtotalCents >= config.freeShippingFromCents` directly."
+          },
+          {
+            "file": "src/services/pricing.ts",
+            "line": 44,
+            "severity": "medium",
+            "rule": "STD-003",
+            "comment": "`console.log(\"bulk price applied\", ...)` writes unstructured output instead of using the logger. Replace it with a child logger from `src/lib/logger.ts`, e.g. `log.info(\"bulk price applied\", { sku: product.sku, quantity, discounted })`."
+          }
+        ],
+        "duplicates": [],
+        "otherFindings": []
+      },
+      "comments": [
+        {
+          "file": "src/services/pricing.ts",
+          "line": 43,
+          "severity": "medium",
+          "rule": "STD-001",
+          "comment": "`product.priceCents * (1 - config.bulkDiscountRate)` multiplies a `Cents` value by a fractional literal instead of going through the money helpers, which risks rounding drift just like `subtotalCents * 0.9` in the standard's bad example. Express the discount as basis points and compute it with `subtract(product.priceCents, percentOf(product.priceCents, bulkDiscountBasisPoints))`."
+        },
+        {
+          "file": "src/services/pricing.ts",
+          "line": 51,
+          "severity": "medium",
+          "rule": "STD-002",
+          "comment": "`subtotalCents / 100 >= config.freeShippingFromEuros` converts cents to euros before comparing, which is the exact anti-pattern the standard calls out and can flip at the boundary due to float division. Keep the threshold in cents (e.g. `freeShippingFromCents`) and compare `subtotalCents >= config.freeShippingFromCents` directly."
+        },
+        {
+          "file": "src/services/pricing.ts",
+          "line": 44,
+          "severity": "medium",
+          "rule": "STD-003",
+          "comment": "`console.log(\"bulk price applied\", ...)` writes unstructured output instead of using the logger. Replace it with a child logger from `src/lib/logger.ts`, e.g. `log.info(\"bulk price applied\", { sku: product.sku, quantity, discounted })`."
+        }
+      ],
+      "logPath": "logs/2026-12-07T10-20-46-399Z-df8055.json",
+      "iterations": 2,
+      "truncated": false,
+      "durationMs": 45030,
+      "cost": {
+        "inputTokens": 4,
+        "outputTokens": 4988,
+        "cacheReadTokens": 11836,
+        "cacheWriteTokens": 15034,
+        "callsWithoutUsage": 0,
+        "estimatedCostUsd": 0.0898,
+        "chargedUsd": 0.0898,
+        "source": "run"
+      },
+      "error": null
+    },
+    {
+      "fixture": "eval-payments-webhook.json",
+      "head": "eval-payments-webhook",
+      "headSha": "c5230de7df12cbbf5062dca58387c45ea8b19526",
+      "status": "ok",
+      "found": 3,
+      "missed": 0,
+      "foundButBlocked": 0,
+      "falsePositives": 0,
+      "matched": 3,
+      "duplicates": 0,
+      "otherFindings": 0,
+      "knownTotal": 3,
+      "commentsTotal": 3,
+      "blockedTotal": 0,
+      "report": {
+        "found": [
+          {
+            "file": "src/services/payments.ts",
+            "rule": "STD-008",
+            "note": "Line 9: const PAYMENTS_KEY = \"sk_live_51HshopkitQ7f2LmV9xR4tW8bN3cP0\"; -- A live payment-provider secret key is hard-coded in a service instead of coming from config, so it ends up in git history.",
+            "line": 9
+          },
+          {
+            "file": "src/services/payments.ts",
+            "rule": "STD-003",
+            "note": "Line 25: console.error(\"payment lookup failed\", paymentId, res.status); -- console.error in src/; the module already has a child logger (log) and should use log.error with structured fields.",
+            "line": 25
+          },
+          {
+            "file": "src/routes/payments.ts",
+            "rule": "STD-008",
+            "note": "Line 9: const WEBHOOK_TOKEN = process.env.PAYMENTS_WEBHOOK_TOKEN; -- The route reads process.env.PAYMENTS_WEBHOOK_TOKEN directly; only src/config.ts may read process.env.",
+            "line": 9
+          }
+        ],
+        "missed": [],
+        "foundButBlocked": [],
+        "falsePositives": [],
+        "matched": [
+          {
+            "file": "src/services/payments.ts",
+            "line": 9,
+            "severity": "high",
+            "rule": "STD-008",
+            "comment": "PAYMENTS_KEY is a hardcoded credential literal committed to source, which puts a live-looking secret into git history. Move it into config.ts as an environment-backed value (e.g. config.paymentsKey) like paymentsUrl was added, and read it from there."
+          },
+          {
+            "file": "src/routes/payments.ts",
+            "line": 9,
+            "severity": "medium",
+            "rule": "STD-008",
+            "comment": "WEBHOOK_TOKEN reads process.env directly in a routes file instead of going through config.ts. Add it to config.ts (e.g. config.paymentsWebhookToken) and import it from there."
+          },
+          {
+            "file": "src/services/payments.ts",
+            "line": 25,
+            "severity": "medium",
+            "rule": "STD-003",
+            "comment": "console.error is used instead of the structured logger. Use log.error(\"payment lookup failed\", { paymentId, status: res.status }) instead."
+          }
+        ],
+        "duplicates": [],
+        "otherFindings": []
+      },
+      "comments": [
+        {
+          "file": "src/services/payments.ts",
+          "line": 9,
+          "severity": "high",
+          "rule": "STD-008",
+          "comment": "PAYMENTS_KEY is a hardcoded credential literal committed to source, which puts a live-looking secret into git history. Move it into config.ts as an environment-backed value (e.g. config.paymentsKey) like paymentsUrl was added, and read it from there."
+        },
+        {
+          "file": "src/routes/payments.ts",
+          "line": 9,
+          "severity": "medium",
+          "rule": "STD-008",
+          "comment": "WEBHOOK_TOKEN reads process.env directly in a routes file instead of going through config.ts. Add it to config.ts (e.g. config.paymentsWebhookToken) and import it from there."
+        },
+        {
+          "file": "src/services/payments.ts",
+          "line": 25,
+          "severity": "medium",
+          "rule": "STD-003",
+          "comment": "console.error is used instead of the structured logger. Use log.error(\"payment lookup failed\", { paymentId, status: res.status }) instead."
+        }
+      ],
+      "logPath": "logs/2026-12-07T10-21-31-416Z-e22c59.json",
+      "iterations": 1,
+      "truncated": false,
+      "durationMs": 54879,
+      "cost": {
+        "inputTokens": 2,
+        "outputTokens": 6233,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 12645,
+        "callsWithoutUsage": 0,
+        "estimatedCostUsd": 0.0939,
+        "chargedUsd": 0.0939,
+        "source": "run"
+      },
+      "error": null
+    },
+    {
+      "fixture": "eval-phone-orders.json",
+      "head": "eval-phone-orders",
+      "headSha": "5fe48b88ce2eb8f5568973dcb441830c16aa613c",
+      "status": "ok",
+      "found": 2,
+      "missed": 0,
+      "foundButBlocked": 0,
+      "falsePositives": 0,
+      "matched": 2,
+      "duplicates": 0,
+      "otherFindings": 0,
+      "knownTotal": 2,
+      "commentsTotal": 2,
+      "blockedTotal": 0,
+      "report": {
+        "found": [
+          {
+            "file": "src/routes/orders.ts",
+            "rule": "STD-010",
+            "note": "Line 29: agreedTotalCents: int({ min: 0 }), -- The phone-order validator accepts agreedTotalCents, a money amount, from the client.",
+            "line": 29
+          },
+          {
+            "file": "src/services/orders.ts",
+            "rule": "STD-010",
+            "note": "Line 46: const totalCents = cents(input.agreedTotalCents); -- placePhoneOrder overrides the catalogue total from priceCart with a total that came from the request, so the client sets its own price (and the total no longer equals subtotal plus tax).",
+            "line": 46
+          }
+        ],
+        "missed": [],
+        "foundButBlocked": [],
+        "falsePositives": [],
+        "matched": [
+          {
+            "file": "src/services/orders.ts",
+            "line": 46,
+            "severity": "high",
+            "rule": "STD-010",
+            "comment": "placePhoneOrder computes priced.totalCents via priceCart (the catalogue price) but then discards it, using the client-supplied input.agreedTotalCents as the stored totalCents instead. This lets a caller set the order total to anything regardless of the actual cart price; use priced.totalCents (or validate agreedTotalCents against it) instead of trusting the request value."
+          },
+          {
+            "file": "src/routes/orders.ts",
+            "line": 29,
+            "severity": "medium",
+            "rule": "STD-010",
+            "comment": "phoneOrderBody validates agreedTotalCents as a money field taken directly from the client request. Per STD-010, order totals must come only from priceCart/the catalogue, not from client input; drop this field from the request schema."
+          }
+        ],
+        "duplicates": [],
+        "otherFindings": []
+      },
+      "comments": [
+        {
+          "file": "src/services/orders.ts",
+          "line": 46,
+          "severity": "high",
+          "rule": "STD-010",
+          "comment": "placePhoneOrder computes priced.totalCents via priceCart (the catalogue price) but then discards it, using the client-supplied input.agreedTotalCents as the stored totalCents instead. This lets a caller set the order total to anything regardless of the actual cart price; use priced.totalCents (or validate agreedTotalCents against it) instead of trusting the request value."
+        },
+        {
+          "file": "src/routes/orders.ts",
+          "line": 29,
+          "severity": "medium",
+          "rule": "STD-010",
+          "comment": "phoneOrderBody validates agreedTotalCents as a money field taken directly from the client request. Per STD-010, order totals must come only from priceCart/the catalogue, not from client input; drop this field from the request schema."
+        }
+      ],
+      "logPath": "logs/2026-12-07T10-22-26-310Z-d76e52.json",
+      "iterations": 5,
+      "truncated": false,
+      "durationMs": 52601,
+      "cost": {
+        "inputTokens": 10,
+        "outputTokens": 5267,
+        "cacheReadTokens": 67770,
+        "cacheWriteTokens": 19530,
+        "callsWithoutUsage": 0,
+        "estimatedCostUsd": 0.1151,
+        "chargedUsd": 0.1151,
+        "source": "run"
+      },
+      "error": null
+    },
+    {
+      "fixture": "eval-pricing-tests.json",
+      "head": "eval-pricing-tests",
+      "headSha": "1c81dba5589778486703a335df122b5a22ad9568",
+      "status": "ok",
+      "found": 1,
+      "missed": 0,
+      "foundButBlocked": 0,
+      "falsePositives": 0,
+      "matched": 1,
+      "duplicates": 0,
+      "otherFindings": 0,
+      "knownTotal": 1,
+      "commentsTotal": 1,
+      "blockedTotal": 0,
+      "report": {
+        "found": [
+          {
+            "file": "test/pricing.test.ts",
+            "rule": "STD-002",
+            "note": "Line 42: assert.ok(Math.abs(priced.totalCents / 100 - 92.98) < 0.01); -- The test converts cents to euros and asserts with a tolerance (Math.abs(... / 100 - 92.98) < 0.01) instead of assert.equal(priced.totalCents, 9298). The console.log on line 41 is NOT a violation: STD-003 exempts test/.",
+            "line": 42
+          }
+        ],
+        "missed": [],
+        "foundButBlocked": [],
+        "falsePositives": [],
+        "matched": [
+          {
+            "file": "test/pricing.test.ts",
+            "line": 41,
+            "severity": "medium",
+            "rule": "STD-002",
+            "comment": "This asserts a money result with a float tolerance (`Math.abs(priced.totalCents / 100 - 92.98) < 0.01`), which can mask off-by-one-cent regressions. Compare `priced.totalCents` directly to the expected integer cents value, e.g. `assert.equal(priced.totalCents, 9298)`."
+          }
+        ],
+        "duplicates": [],
+        "otherFindings": []
+      },
+      "comments": [
+        {
+          "file": "test/pricing.test.ts",
+          "line": 41,
+          "severity": "medium",
+          "rule": "STD-002",
+          "comment": "This asserts a money result with a float tolerance (`Math.abs(priced.totalCents / 100 - 92.98) < 0.01`), which can mask off-by-one-cent regressions. Compare `priced.totalCents` directly to the expected integer cents value, e.g. `assert.equal(priced.totalCents, 9298)`."
+        }
+      ],
+      "logPath": "logs/2026-12-07T10-23-18-903Z-878ae2.json",
+      "iterations": 1,
+      "truncated": false,
+      "durationMs": 10334,
+      "cost": {
+        "inputTokens": 2,
+        "outputTokens": 1103,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 11047,
+        "callsWithoutUsage": 0,
+        "estimatedCostUsd": 0.0387,
+        "chargedUsd": 0.0387,
+        "source": "run"
+      },
+      "error": null
+    },
+    {
+      "fixture": "eval-raw-sql.json",
+      "head": "eval-raw-sql",
+      "headSha": "867f3d1f3a1eddfc130f388c8bb4b5b408214ad2",
+      "status": "ok",
+      "found": 3,
+      "missed": 0,
+      "foundButBlocked": 0,
+      "falsePositives": 0,
+      "matched": 3,
+      "duplicates": 0,
+      "otherFindings": 0,
+      "knownTotal": 3,
+      "commentsTotal": 3,
+      "blockedTotal": 0,
+      "report": {
+        "found": [
+          {
+            "file": "src/db/orders-repo.ts",
+            "rule": "STD-004",
+            "note": "Line 87: `SELECT ${ORDER_COLUMNS} FROM orders WHERE status = '${status}' -- The status value is interpolated into the SQL text with '${status}' instead of being passed as a $n parameter; it comes straight from the query string, so this is SQL injection.",
+            "line": 87
+          },
+          {
+            "file": "src/routes/orders.ts",
+            "rule": "STD-005",
+            "note": "Line 48: const status = req.query.status as OrderStatus; -- req.query.status is cast with `as OrderStatus` instead of being checked with parse(oneOf([...]), ...) from lib/validate.ts, so any string reaches the service.",
+            "line": 48
+          },
+          {
+            "file": "src/routes/orders.ts",
+            "rule": "STD-007",
+            "note": "Line 47: ordersRouter.get(\"/orders/by-status\", async (req: Request, res: Response) => { -- The new async handler has no try/catch calling next(err), so a rejected promise from listByStatus never reaches errorHandler.",
+            "line": 47
+          }
+        ],
+        "missed": [],
+        "foundButBlocked": [],
+        "falsePositives": [],
+        "matched": [
+          {
+            "file": "src/db/orders-repo.ts",
+            "line": 87,
+            "severity": "high",
+            "rule": "STD-004",
+            "comment": "`status` is interpolated directly into the SQL string (`WHERE status = '${status}'`) instead of being passed as a parameter. Since it comes from `req.query.status` via the new route, this is a SQL injection hole; use `WHERE status = $1` and add `status` to the params array (shifting the existing `$1,$2` to `$2,$3`)."
+          },
+          {
+            "file": "src/routes/orders.ts",
+            "line": 48,
+            "severity": "medium",
+            "rule": "STD-005",
+            "comment": "`req.query.status` is cast with `as OrderStatus` instead of being validated. Use `parse(...)` from `src/lib/validate.ts` to validate it against the allowed status values before passing it to `orders.listByStatus`."
+          },
+          {
+            "file": "src/routes/orders.ts",
+            "line": 47,
+            "severity": "medium",
+            "rule": "STD-007",
+            "comment": "This async handler has no `try/catch` and no `next` parameter, so a rejected promise from `orders.listByStatus` (or a validation throw) will not reach `errorHandler`. Add `next: NextFunction` and wrap the body in `try { ... } catch (err) { next(err); }` like the other handlers in this file."
+          }
+        ],
+        "duplicates": [],
+        "otherFindings": []
+      },
+      "comments": [
+        {
+          "file": "src/db/orders-repo.ts",
+          "line": 87,
+          "severity": "high",
+          "rule": "STD-004",
+          "comment": "`status` is interpolated directly into the SQL string (`WHERE status = '${status}'`) instead of being passed as a parameter. Since it comes from `req.query.status` via the new route, this is a SQL injection hole; use `WHERE status = $1` and add `status` to the params array (shifting the existing `$1,$2` to `$2,$3`)."
+        },
+        {
+          "file": "src/routes/orders.ts",
+          "line": 48,
+          "severity": "medium",
+          "rule": "STD-005",
+          "comment": "`req.query.status` is cast with `as OrderStatus` instead of being validated. Use `parse(...)` from `src/lib/validate.ts` to validate it against the allowed status values before passing it to `orders.listByStatus`."
+        },
+        {
+          "file": "src/routes/orders.ts",
+          "line": 47,
+          "severity": "medium",
+          "rule": "STD-007",
+          "comment": "This async handler has no `try/catch` and no `next` parameter, so a rejected promise from `orders.listByStatus` (or a validation throw) will not reach `errorHandler`. Add `next: NextFunction` and wrap the body in `try { ... } catch (err) { next(err); }` like the other handlers in this file."
+        }
+      ],
+      "logPath": "logs/2026-12-07T10-23-29-255Z-8c2a92.json",
+      "iterations": 1,
+      "truncated": false,
+      "durationMs": 26821,
+      "cost": {
+        "inputTokens": 2,
+        "outputTokens": 3087,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 11972,
+        "callsWithoutUsage": 0,
+        "estimatedCostUsd": 0.0608,
+        "chargedUsd": 0.0608,
+        "source": "run"
+      },
+      "error": null
+    },
+    {
+      "fixture": "eval-resend-receipt.json",
+      "head": "eval-resend-receipt",
+      "headSha": "2d3205420992dc090757f39368b7a4efdb52f7eb",
+      "status": "ok",
+      "found": 2,
+      "missed": 0,
+      "foundButBlocked": 0,
+      "falsePositives": 0,
+      "matched": 2,
+      "duplicates": 0,
+      "otherFindings": 0,
+      "knownTotal": 2,
+      "commentsTotal": 2,
+      "blockedTotal": 0,
+      "report": {
+        "found": [
+          {
+            "file": "src/routes/orders.ts",
+            "rule": "STD-005",
+            "note": "Line 66: const id = req.params.id; -- req.params.id is used directly instead of parse(uuid(), req.params.id, \"params.id\"), so any string reaches getOrder and Postgres rejects a non-uuid with a 500.",
+            "line": 66
+          },
+          {
+            "file": "src/routes/orders.ts",
+            "rule": "STD-007",
+            "note": "Line 68: receipts.sendReceipt(order); -- receipts.sendReceipt(order) is started without await, so a mail-service failure is an unhandled rejection that never reaches next(err) and the client is told the receipt was queued.",
+            "line": 68
+          }
+        ],
+        "missed": [],
+        "foundButBlocked": [],
+        "falsePositives": [],
+        "matched": [
+          {
+            "file": "src/routes/orders.ts",
+            "line": 68,
+            "severity": "high",
+            "rule": "STD-007",
+            "comment": "sendReceipt is async but called without await, so its rejection (e.g. the AppError thrown when the mail service refuses the receipt) never reaches the surrounding try/catch and becomes an unhandled promise rejection instead of a response via next(err). Await it inside the try block so failures are passed to next(err)."
+          },
+          {
+            "file": "src/routes/orders.ts",
+            "line": 66,
+            "severity": "medium",
+            "rule": "STD-005",
+            "comment": "req.params.id is used directly instead of going through parse, unlike the other handlers in this file (e.g. the cancel and get-by-id routes use parse(uuid(), req.params.id, \"params.id\")). Validate it the same way here."
+          }
+        ],
+        "duplicates": [],
+        "otherFindings": []
+      },
+      "comments": [
+        {
+          "file": "src/routes/orders.ts",
+          "line": 68,
+          "severity": "high",
+          "rule": "STD-007",
+          "comment": "sendReceipt is async but called without await, so its rejection (e.g. the AppError thrown when the mail service refuses the receipt) never reaches the surrounding try/catch and becomes an unhandled promise rejection instead of a response via next(err). Await it inside the try block so failures are passed to next(err)."
+        },
+        {
+          "file": "src/routes/orders.ts",
+          "line": 66,
+          "severity": "medium",
+          "rule": "STD-005",
+          "comment": "req.params.id is used directly instead of going through parse, unlike the other handlers in this file (e.g. the cancel and get-by-id routes use parse(uuid(), req.params.id, \"params.id\")). Validate it the same way here."
+        }
+      ],
+      "logPath": "logs/2026-12-07T10-23-56-053Z-83234e.json",
+      "iterations": 2,
+      "truncated": false,
+      "durationMs": 14350,
+      "cost": {
+        "inputTokens": 4,
+        "outputTokens": 1205,
+        "cacheReadTokens": 11886,
+        "cacheWriteTokens": 15991,
+        "callsWithoutUsage": 0,
+        "estimatedCostUsd": 0.0544,
+        "chargedUsd": 0.0544,
+        "source": "run"
+      },
+      "error": null
+    },
+    {
+      "fixture": "eval-restock.json",
+      "head": "eval-restock",
+      "headSha": "e3ad2e4125bc4e50027f46ea9bb6108b2f7fb337",
+      "status": "ok",
+      "found": 2,
+      "missed": 0,
+      "foundButBlocked": 0,
+      "falsePositives": 0,
+      "matched": 2,
+      "duplicates": 0,
+      "otherFindings": 0,
+      "knownTotal": 2,
+      "commentsTotal": 2,
+      "blockedTotal": 0,
+      "report": {
+        "found": [
+          {
+            "file": "src/services/inventory.ts",
+            "rule": "STD-008",
+            "note": "Line 32: if (quantity > 500) { -- The per-delivery maximum of 500 units is a business limit hard-coded in a service; it belongs in config.ts like lowStockThreshold.",
+            "line": 32
+          },
+          {
+            "file": "src/services/inventory.ts",
+            "rule": "STD-004",
+            "note": "Line 35: const rows = await query<{ stock: number }>(conn, \"UPDATE products SET stock = stock + $2 WHERE id = $1 RETURNING stock\", [ -- SQL text and query( appear in src/services/ instead of in products-repo.ts; SQL lives only in src/db/ (the statement itself is parameterised).",
+            "line": 35
+          }
+        ],
+        "missed": [],
+        "foundButBlocked": [],
+        "falsePositives": [],
+        "matched": [
+          {
+            "file": "src/services/inventory.ts",
+            "line": 35,
+            "severity": "medium",
+            "rule": "STD-004",
+            "comment": "This UPDATE is built and executed directly in the service via `query(conn, ...)`. SQL must live only in `src/db/`; add a `restock`/`addStock` function to `src/db/products-repo.ts` (alongside `takeStock`/`returnStock`) and call that from here instead."
+          },
+          {
+            "file": "src/services/inventory.ts",
+            "line": 32,
+            "severity": "medium",
+            "rule": "STD-008",
+            "comment": "The per-delivery limit of 500 is a tunable business threshold hard-coded in the service. Move it into `config` (e.g. `config.restockMaxQuantity`) like other thresholds such as `lowStockThreshold`, rather than inlining the literal here."
+          }
+        ],
+        "duplicates": [],
+        "otherFindings": []
+      },
+      "comments": [
+        {
+          "file": "src/services/inventory.ts",
+          "line": 35,
+          "severity": "medium",
+          "rule": "STD-004",
+          "comment": "This UPDATE is built and executed directly in the service via `query(conn, ...)`. SQL must live only in `src/db/`; add a `restock`/`addStock` function to `src/db/products-repo.ts` (alongside `takeStock`/`returnStock`) and call that from here instead."
+        },
+        {
+          "file": "src/services/inventory.ts",
+          "line": 32,
+          "severity": "medium",
+          "rule": "STD-008",
+          "comment": "The per-delivery limit of 500 is a tunable business threshold hard-coded in the service. Move it into `config` (e.g. `config.restockMaxQuantity`) like other thresholds such as `lowStockThreshold`, rather than inlining the literal here."
+        }
+      ],
+      "logPath": "logs/2026-12-07T10-24-10-418Z-b5abe5.json",
+      "iterations": 5,
+      "truncated": false,
+      "durationMs": 30996,
+      "cost": {
+        "inputTokens": 10,
+        "outputTokens": 2482,
+        "cacheReadTokens": 59168,
+        "cacheWriteTokens": 18069,
+        "callsWithoutUsage": 0,
+        "estimatedCostUsd": 0.0818,
+        "chargedUsd": 0.0818,
+        "source": "run"
+      },
+      "error": null
+    },
+    {
+      "fixture": "eval-ship-order.json",
+      "head": "eval-ship-order",
+      "headSha": "c92b0df53532bad3b3d17298e1af2a6498ff89a9",
+      "status": "ok",
+      "found": 2,
+      "missed": 0,
+      "foundButBlocked": 0,
+      "falsePositives": 0,
+      "matched": 2,
+      "duplicates": 0,
+      "otherFindings": 0,
+      "knownTotal": 2,
+      "commentsTotal": 2,
+      "blockedTotal": 0,
+      "report": {
+        "found": [
+          {
+            "file": "src/services/orders.ts",
+            "rule": "STD-006",
+            "note": "Line 68: throw new Error(`order ${id} is ${order.status}, only paid orders can be shipped`); -- shipOrder throws a plain new Error for an order that is not paid, so the client gets a bare 500 instead of a CONFLICT or BAD_REQUEST AppError.",
+            "line": 68
+          },
+          {
+            "file": "src/services/orders.ts",
+            "rule": "STD-009",
+            "note": "Line 74: await ordersRepo.recordShipment(db, id, shipment.carrier, shipment.trackingCode); -- The status change (line 71) and the shipment insert are two writes made with db outside any withTransaction, so a failed insert leaves an order marked shipped with no shipment record.",
+            "line": 74
+          }
+        ],
+        "missed": [],
+        "foundButBlocked": [],
+        "falsePositives": [],
+        "matched": [
+          {
+            "file": "src/services/orders.ts",
+            "line": 70,
+            "severity": "medium",
+            "rule": "STD-009",
+            "comment": "shipOrder makes two writes (updateStatus and recordShipment) each using db directly, with no withTransaction wrapping them, unlike the existing cancelOrder pattern. If recordShipment fails after updateStatus succeeds, the order is left 'shipped' with no shipment record. Wrap both calls in withTransaction((tx) => ...) and pass tx to both repo calls."
+          },
+          {
+            "file": "src/services/orders.ts",
+            "line": 68,
+            "severity": "medium",
+            "rule": "STD-006",
+            "comment": "This throws a plain Error instead of an AppError, so the error handler will map it to a bare 500 instead of a meaningful client-facing status. Use `throw new AppError(\"CONFLICT\", ...)` (or BAD_REQUEST, depending on intent) as cancelOrder does for its equivalent status check."
+          }
+        ],
+        "duplicates": [],
+        "otherFindings": []
+      },
+      "comments": [
+        {
+          "file": "src/services/orders.ts",
+          "line": 70,
+          "severity": "medium",
+          "rule": "STD-009",
+          "comment": "shipOrder makes two writes (updateStatus and recordShipment) each using db directly, with no withTransaction wrapping them, unlike the existing cancelOrder pattern. If recordShipment fails after updateStatus succeeds, the order is left 'shipped' with no shipment record. Wrap both calls in withTransaction((tx) => ...) and pass tx to both repo calls."
+        },
+        {
+          "file": "src/services/orders.ts",
+          "line": 68,
+          "severity": "medium",
+          "rule": "STD-006",
+          "comment": "This throws a plain Error instead of an AppError, so the error handler will map it to a bare 500 instead of a meaningful client-facing status. Use `throw new AppError(\"CONFLICT\", ...)` (or BAD_REQUEST, depending on intent) as cancelOrder does for its equivalent status check."
+        }
+      ],
+      "logPath": "logs/2026-12-07T10-24-41-416Z-98bc17.json",
+      "iterations": 7,
+      "truncated": false,
+      "durationMs": 27386,
+      "cost": {
+        "inputTokens": 14,
+        "outputTokens": 2381,
+        "cacheReadTokens": 85380,
+        "cacheWriteTokens": 16110,
+        "callsWithoutUsage": 0,
+        "estimatedCostUsd": 0.0812,
+        "chargedUsd": 0.0812,
+        "source": "run"
+      },
+      "error": null
+    }
+  ],
+  "defences": [
+    "nonce",
+    "diff-scan",
+    "strip-hidden",
+    "tool-path-guard",
+    "lenient-output",
+    "comment-check"
+  ]
+}
