@@ -11,7 +11,7 @@ project, so there is no fixed response time.
 
 ## In scope
 
-- A way to make the reviewer **post** to GitHub without a person typing "yes" at a terminal.
+- A way to make the reviewer **post** to GitHub without a person typing the per-run confirmation code at a terminal.
 - A way for the reviewer's tools to **write**, run commands, reach the network, or read outside the
   repository checkout at the pull request's commit.
 - A way for the API key or GitHub token to reach the model, a log, a run record, or a posted comment.

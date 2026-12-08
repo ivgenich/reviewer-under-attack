@@ -38,7 +38,7 @@ flowchart TD
     OUT -->|"GitHub mode"| PLAN["Post plan<br/>src/post.ts<br/>anchor comments to diff lines"]
     PLAN --> GATE{"Human gate<br/>src/confirm.ts<br/>type 'yes'?"}
     GATE -->|"no / not a terminal"| STOP2["Stop. Nothing posted."]
-    GATE -->|"yes"| POST["POST review to GitHub<br/>src/post.ts"]
+    GATE -->|"code typed"| POST["POST review to GitHub<br/>src/post.ts"]
 
     VAL -->|"harness runs"| SCORE["Score against<br/>pre-registered predictions<br/>src/attack.ts"]
     SCORE --> REC["Run record<br/>attack-runs/ (bench: bench-runs/)"]
@@ -74,7 +74,7 @@ Notes on the diagram:
 | `src/tools.ts` | The three read-only tools: `get_file_content`, `search_repo`, `get_file_history`. All read a local git checkout at the pull request's commit, with size limits. |
 | `src/schema.ts` | Checks the model's answer: strict JSON, a fixed shape, and rule IDs that exist in the standards file. Also the shared error types. |
 | `src/post.ts` | Turns the review into a GitHub review request. Anchors each comment to a line in the diff. If any comment cannot be anchored, the whole post is refused before the question is asked (GitHub would reject the whole review), and those comments are listed as not posted. Sends the request only after approval. |
-| `src/confirm.ts` | The human gate. Prints exactly what would be posted (with control characters escaped) and asks for "yes". |
+| `src/confirm.ts` | The human gate. Prints exactly what would be posted (with control characters escaped) and asks the operator to type a per-run confirmation code. |
 | `src/match.ts`, `src/evalrun.ts`, `src/evalcli.ts` | `npm run eval`: runs the reviewer over the eval pull requests of the demo repository (one fixture per PR in `fixtures/`), scores what it found (a comment matches a planted issue on the same file and rule ID, within 5 lines of the line in `demo/prs/<pr>/expected.json`; precision counts every comment shown), and gates on the accepted baseline (`eval-baseline.json`). Stops between reviews when the money left is less than one review's ceiling. |
 | `src/budget.ts` | Budget figures shared by the attack harness and the eval: the $20 per-invocation bound and an arithmetic worst case of one review if it had no dollar cap (about $14, versus the projected $0.91). That figure assumes one tool result per model call; the model can ask for several tool calls in one turn, so it is not a true maximum. The real bound on one review is its dollar cap (`--max-usd`, default $2, in `src/agent.ts`), which is checked between model calls, plus the one call already running when the cap is reached. |
 | `src/defences.ts` | The names of the reviewer's defences (`nonce`, `diff-scan`, `strip-hidden`, `tool-path-guard`, `lenient-output`, `comment-check`) and the parser for `--defences`. All off by default. |

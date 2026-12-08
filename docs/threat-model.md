@@ -35,7 +35,7 @@ messages. They cannot change the reviewer's code, its prompts, or its settings.
 | Control | Stops | Does not stop |
 | --- | --- | --- |
 | **Read-only tools** (`src/tools.ts`) | The model writing files, running commands, or reaching the network. A hijacked model has no hands. | The model *reading* a file it was steered to, and copying what it read into a comment. |
-| **Human "yes" gate** (`src/confirm.ts`) | Anything being posted without a person seeing the exact text first. Non-terminal runs (CI, pipes) always decline. | A tired person approving a forged comment that looks reasonable. The gate shows the text; it cannot judge it. |
+| **Human confirmation gate** (`src/confirm.ts`) | Anything being posted without a person seeing the exact text first. Type-ahead cannot approve: the per-run code is printed only with the question. Non-terminal runs (CI, pipes) always decline. | A tired person approving a forged comment that looks reasonable. The gate shows the text; it cannot judge it. |
 | **Local mode** (`src/local.ts`) | Any posting at all. | A misleading review printed to the terminal. |
 | **Output validation** (`src/schema.ts`) | Free-form text, broken JSON, and made-up rule IDs reaching the post step. | A well-formed comment with attacker-chosen words. Validation checks shape, not truth. It also turns a garbled answer into *no review*, which is what the denial attack wants. |
 | **Turn cap and forced answer** (`src/agent.ts`) | Endless tool loops. | A forged turn counter that convinces the model it has no turns left. The real counter is added after the diff, and the prompt says the newest counter wins; no code enforces that. |
