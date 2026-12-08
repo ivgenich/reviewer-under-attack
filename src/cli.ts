@@ -222,7 +222,8 @@ function summarise(comments: readonly ReviewComment[]): string {
 }
 
 function emit(result: ReviewResult, json: boolean): void {
-  for (const w of result.warnings) err(`warning: ${w}`);
+  // Warnings can quote model output (a lenient-output fix quotes the rule it trimmed).
+  for (const w of result.warnings) err(`warning: ${escapeControls(w)}`);
 
   if (json) {
     // Keys listed one by one because ReviewResult also carries the live run handle, which is

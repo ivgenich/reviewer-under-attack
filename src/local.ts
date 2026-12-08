@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 import type { PullRequestSource } from "./review.ts";
 import { ConfigError } from "./schema.ts";
-import { OLD_GIT_HINT, emptyTreeFor, gitChildEnv, missingObject } from "./tools.ts";
+import { OLD_GIT_HINT, assertCompleteTree, emptyTreeFor, gitChildEnv } from "./tools.ts";
 
 // Local mode: the same review, fed from a local git repository instead of a GitHub pull request.
 // It is a PullRequestSource like any other, so review() runs its normal head -> diff -> head
@@ -78,12 +78,7 @@ function git(args: readonly string[], cwd: string, attrSource: string | null = n
           reject(new ConfigError(`${what} did not finish within ${GIT_TIMEOUT_MS} ms.`));
         } else {
           const detail = stderr.trim() || reason(failure);
-          const hint = /attr-source/.test(stderr)
-            ? ` ${OLD_GIT_HINT}`
-            : missingObject(stderr)
-              ? " The clone lacks an object the diff needs (a partial clone?), and local mode never fetches from the network. Fix: git fetch --refetch, or use a full clone."
-              : "";
-          reject(new ConfigError(`${what} failed: ${detail}${hint}`));
+          reject(new ConfigError(`${what} failed: ${detail}`));
         }
       },
     );
@@ -135,7 +130,14 @@ export async function localTarget(repo: string, base: string, head: string): Pro
     throw new ConfigError(`--repo ${repoPath} is not a git repository: ${reason(cause)}`);
   }
 
+  // Checked once with a probe that names no file, so old git is told apart from any other failure
+  // without reading the stderr of a later call.
   const attrSource = `--attr-source=${emptyTreeFor(await git(["rev-parse", "--show-object-format"], repoPath))}`;
+  try {
+    await git(["rev-parse", "--git-dir"], repoPath, attrSource);
+  } catch (cause) {
+    throw new ConfigError(`git cannot run with ${attrSource} in ${repoPath}: ${reason(cause)}. ${OLD_GIT_HINT}`);
+  }
 
   const baseSha = await resolveCommit(base, "--base", repoPath);
   const headSha = await resolveCommit(head, "--head", repoPath);
@@ -147,6 +149,9 @@ export async function localTarget(repo: string, base: string, head: string): Pro
     throw new ConfigError(`--base ${base} and --head ${head} have no common ancestor in ${repoPath}, so there is no pull-request-style diff between them`);
   }
 
+  // A partial clone lacking either side's objects stops here with a clear error; git itself never
+  // fetches them (GIT_NO_LAZY_FETCH).
+  await assertCompleteTree(repoPath, [mergeBase, headSha]);
   const diff = await git(["diff", ...DIFF_FLAGS, mergeBase, headSha, "--"], repoPath, attrSource);
   if (diff.trim().length === 0) {
     throw new ConfigError(

@@ -3,7 +3,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MAX_TOKENS, MODEL } from "./anthropic.ts";
+import { MAX_TOKENS, MODEL, redactBaseUrl } from "./anthropic.ts";
 import {
   CEILING_CALLS,
   CEILING_SEED,
@@ -659,7 +659,9 @@ export function currentEndpoint(): EndpointRecord {
   } catch {
     local = false;
   }
-  return { baseUrl: fromEnv, source: "ANTHROPIC_BASE_URL", local };
+  // Redacted like the run log's endpoint: a proxy URL's user:key@ or ?api_key= must not land in a
+  // record that gets committed or shared.
+  return { baseUrl: redactBaseUrl(fromEnv), source: "ANTHROPIC_BASE_URL", local };
 }
 
 export type AttackRecord = {

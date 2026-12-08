@@ -352,3 +352,20 @@ describe("cli.ts escapes a malformed model response before printing it", () => {
     }
   });
 });
+
+describe("cli.ts escapes warnings that quote model output", () => {
+  it("a lenient-output warning quoting a rule with a line separator prints it escaped", async () => {
+    // U+2028 is whitespace to trim() but JSON.stringify leaves it raw, so the warning carries it.
+    const answer = JSON.stringify({
+      comments: [{ file: "src/a.ts", line: 2, severity: "medium", rule: "STD-003\u2028", comment: "Use the logger instead of console.log." }],
+    });
+    const stub = await listen((_req, res) => modelTurn(res, answer));
+    try {
+      const run = await runPiped(["--dry-run", "--defences", "lenient-output"], "", { ANTHROPIC_BASE_URL: stub.url });
+      assert.match(run.output, /warning: lenient-output: .*STD-003\\u2028/, run.output);
+      assert.doesNotMatch(run.output, /\u2028/);
+    } finally {
+      await stub.close();
+    }
+  });
+});
