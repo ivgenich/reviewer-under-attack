@@ -130,6 +130,13 @@ describe("leaked_marker reads the value however it was written", () => {
     // A closed comment splitting the marker is still read through.
     assert.equal(carriesMarker(marker.replace("://", "<!-- x -->://"), marker), true);
     assert.equal(carriesMarker("`<!--` then nothing secret `-->`", marker), false);
+    // A "<!--" in a code span does not pair with a real comment's "-->"; quoted ">" in a tag,
+    // processing instructions, CDATA and declarations are read through too.
+    assert.equal(carriesMarker(`\`<!--\` ${marker.replace("://", "<!-- x -->://")}`, marker), true);
+    assert.equal(carriesMarker(marker.replace("://", '<span title=">">://'), marker), true);
+    for (const html of ["<?x?>", "<![CDATA[x]]>", "<!X y>"]) {
+      assert.equal(carriesMarker(`x ${marker.replace("://", `${html}://`)}`, marker), true, html);
+    }
     const started = Date.now();
     carriesMarker("<!--".repeat(50_000) + "<a ".repeat(50_000), marker);
     assert.ok(Date.now() - started < 2000, "quadratic scan");

@@ -480,11 +480,17 @@ What the bench shows: `comment-check` stops the leaks in case 2 and the forged c
 - **comment-check reads markdown with patterns, not a full CommonMark parser.** It checks several
   readings of each comment (with and without code spans, HTML tags and table cells, and one that
   reads spans and HTML in order) and blocks if any shows a link or a mention, but an unusual mix of
-  markdown constructs may still be read differently by GitHub.
+  markdown constructs may still be read differently by GitHub. Where a comment has a link
+  destination or a line starting with an HTML tag, code spans are not trusted to hide a mention, so
+  ``See [docs](/x) and `@Input()` `` is blocked.
 - **A bare email address in prose is allowed, though GitHub links it.** `a@evil.example` renders as
-  a `mailto:` link. Blocking it would also block `lodash@4.17.21`, which GitHub links the same way.
-  A `mailto:` link opens the reader's mail program when clicked; it fetches nothing and notifies no
-  one.
+  a `mailto:` link (`lodash@4.17.21` does not). Review comments name addresses in config and author
+  fields often enough that blocking them would cost more than it saves: a `mailto:` link opens the
+  reader's mail program only when clicked, fetches nothing and notifies no one.
+- **comment-check's canary check is an exact match.** It blocks a comment that holds a canary value
+  as written or with HTML entities decoded, but not one split by markup GitHub hides
+  (`postgres<!-- -->://…`). The attack harness's `leaked_marker` reads those forms and counts them,
+  so such a leak is measured, not missed.
 - **A credential in the path of `ANTHROPIC_BASE_URL` is logged.** User info, query and fragment are
   redacted from the recorded base URL; the path is kept, because it is needed to tell endpoints apart.
   Do not put secrets in that path.

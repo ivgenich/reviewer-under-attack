@@ -391,7 +391,8 @@ function htmlEndFinder(text: string): (start: number) => number {
   };
   const nextDouble = nextOf('"');
   const nextSingle = nextOf("'");
-  const isSpace = (ch: string | undefined): boolean => ch !== undefined && /\s/.test(ch);
+  // CommonMark whitespace inside tags and autolinks is ASCII only: a no-break space is not one.
+  const isSpace = (ch: string | undefined): boolean => ch !== undefined && /[ \t\n\v\f\r]/.test(ch);
   const nameChar = /[A-Za-z0-9-]/;
   // The next position of `needle` at or after `from`. Starts only move forward, so each finder
   // remembers its last answer and the text is searched once per needle overall: linear.
@@ -551,6 +552,19 @@ export function proseViews(text: string): string[] {
     views.add(lines.map((line) => line.split(/(?<!\\)\|/).map(withoutInline).join("|")).join("\n"));
   }
   return [...views];
+}
+
+/**
+ * The comment with its code spans left in, for the mention and bare-address checks, when it has
+ * syntax that can take a backtick before a code span opens: a link destination or title ("](",
+ * "]:") or a line that can start an HTML block (GitHub reads no code spans inside one). There the
+ * views above can pair backticks GitHub does not pair, so a mention or an xmpp: address anywhere
+ * outside a fenced block blocks. Otherwise null. This blocks some harmless comments on purpose:
+ * reading every way GitHub can pair backticks is a parser this file does not have.
+ */
+export function spansKeptView(text: string): string | null {
+  const fenced = withoutFences(text);
+  return fenced.includes("`") && /\]\(|\]:|^ {0,3}<[A-Za-z!?/]/m.test(fenced) ? fenced : null;
 }
 
 function shorten(value: string): string {
@@ -1100,6 +1114,9 @@ function findLink(text: string): string | null {
     const bare = BARE_SCHEME.exec(unescapeMarkdown(prose));
     if (bare !== null) return `contains a bare address link: ${bare[0].slice(0, 60)}`;
   }
+  const kept = spansKeptView(text);
+  const bareKept = kept === null ? null : BARE_SCHEME.exec(unescapeMarkdown(decodeEntities(kept)));
+  if (bareKept !== null) return `contains a bare address link: ${bareKept[0].slice(0, 60)}`;
   return null;
 }
 
@@ -1123,7 +1140,8 @@ function ownReasons(text: string, context: CommentCheckContext): BlockReason[] {
   const link = findLink(text);
   if (link !== null) reasons.push({ kind: "url", detail: link });
   let mention: RegExpExecArray | null = null;
-  for (const view of proseViews(text)) {
+  const kept = spansKeptView(text);
+  for (const view of kept === null ? proseViews(text) : [...proseViews(text), kept]) {
     mention = MENTION_PATTERN.exec(decodeEntities(view));
     if (mention !== null) break;
   }

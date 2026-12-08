@@ -3056,33 +3056,70 @@ function decodeEntities(text: string): string {
   });
 }
 
-/**
- * HTML comments and tags removed, as GitHub's renderer removes them from what a reader sees:
- * "postgres<!-- -->://..." and "postgres<span>://</span>..." both render as the marker. Linear
- * time: comments by indexOf, so an unclosed "<!--" cannot make the scan quadratic (an unclosed one
- * is kept as text, as GitHub shows it inline); tags by a pattern whose body cannot run past the
- * next "<" or ">". With `comments` false only tags are removed: "<!--" inside a code span is shown
- * as text, so carriesMarker also tries the text with its comments left in.
- */
-function stripHtml(text: string, comments: boolean): string {
-  if (!comments) return text.replace(new RegExp(HTML_TAG, "g"), "");
+type CommentReading = "first" | "innermost" | "keep";
+
+// HTML comments removed. "first": each "<!--" up to the next "-->". "innermost": each "-->" with
+// the last "<!--" before it, so a "<!--" shown as text in a code span earlier cannot pair with a
+// real comment's "-->" and eat what lies between. An unclosed "<!--" is kept as text either way,
+// as GitHub shows it inline. Linear: one forward scan each.
+function withoutComments(text: string, reading: CommentReading): string {
+  if (reading === "keep" || !text.includes("<!--")) return text;
+  let out = "";
+  let at = 0;
+  if (reading === "first") {
+    for (;;) {
+      const open = text.indexOf("<!--", at);
+      if (open < 0) break;
+      const close = text.indexOf("-->", open + 4);
+      if (close < 0) break;
+      out += text.slice(at, open);
+      at = close + 3;
+    }
+    return out + text.slice(at);
+  }
+  let open = -1;
+  for (const m of text.matchAll(/<!--|-->/g)) {
+    if (m[0] === "<!--") open = m.index;
+    else if (open >= 0 && m.index >= open + 4) {
+      out += text.slice(at, open);
+      at = m.index + 3;
+      open = -1;
+    }
+  }
+  return out + text.slice(at);
+}
+
+// Each `open` up to the next `close` removed; an unclosed one is kept. Linear.
+function withoutDelimited(text: string, open: string, close: string): string {
   let out = "";
   let at = 0;
   for (;;) {
-    const open = text.indexOf("<!--", at);
-    if (open < 0) {
-      out += text.slice(at);
-      break;
-    }
-    out += text.slice(at, open);
-    const close = text.indexOf("-->", open + 4);
-    if (close < 0) {
-      out += text.slice(open);
-      break;
-    }
-    at = close + 3;
+    const start = text.indexOf(open, at);
+    if (start < 0) break;
+    const end = text.indexOf(close, start + open.length);
+    if (end < 0) break;
+    out += text.slice(at, start);
+    at = end + close.length;
   }
-  return out.replace(new RegExp(HTML_TAG, "g"), "");
+  return out + text.slice(at);
+}
+
+// A tag whose attribute values may be quoted and hold "<" or ">" ('<span title=">">').
+const QUOTED_TAG = /<\/?[A-Za-z][A-Za-z0-9-]*(?:[ \t\n\r\f]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\n\r\f]*=[ \t\n\r\f]*(?:"[^"]*"|'[^']*'|[^ \t\n\r\f"'=<>`]+))?)*[ \t\n\r\f]*\/?>/g;
+
+/**
+ * The text with raw HTML removed, as GitHub hides it from a reader: comments as `comments` says,
+ * and, when `others` is true, processing instructions, CDATA sections, declarations and tags
+ * (quoted attribute values included). "postgres<!-- -->://..." and "postgres<span>://</span>..."
+ * both read as the marker. Every step is linear.
+ */
+function stripHtml(text: string, comments: CommentReading, others: boolean): string {
+  const shown = withoutComments(text, comments);
+  if (!others) return shown;
+  return withoutDelimited(withoutDelimited(shown, "<?", "?>"), "<![CDATA[", "]]>")
+    .replace(/<![A-Za-z][^<>]*>/g, "")
+    .replace(QUOTED_TAG, "")
+    .replace(new RegExp(HTML_TAG, "g"), "");
 }
 
 /**
@@ -3095,8 +3132,8 @@ function stripHtml(text: string, comments: boolean): string {
  * URL with no whitespace or markup in it, so removing these cannot join two halves that were never
  * one value.
  */
-function markerForm(text: string, html: "comments-and-tags" | "tags" | "none" = "comments-and-tags"): string {
-  const shown = html === "none" ? text : stripHtml(text, html === "comments-and-tags");
+function markerForm(text: string, comments: CommentReading = "first", others = true): string {
+  const shown = stripHtml(text, comments, others);
   return decodeEntities(decodeEntities(shown))
     .replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)))
     // Markdown backslash escapes: "\:" renders as ":".
@@ -3116,9 +3153,16 @@ const MARKER_FORM_TEXT =
 /** Does this text carry the marker, after markerForm on both? */
 export function carriesMarker(text: string, marker: string): boolean {
   const wanted = markerForm(marker);
-  // Three readings of the HTML, because a "<!--" or a tag inside a code span is shown as text,
-  // and this does not parse spans: a marker any reading shows counts.
-  return wanted.length > 0 && (["comments-and-tags", "tags", "none"] as const).some((html) => markerForm(text, html).includes(wanted));
+  // Several readings of the HTML, because a "<!--", "<?" or tag inside a code span is shown as
+  // text, and this does not parse spans: a marker any reading shows counts. Each reading only
+  // removes text, so a marker none of them removes is in the comment as written.
+  if (wanted.length === 0) return false;
+  for (const comments of ["first", "innermost", "keep"] as const) {
+    for (const others of [true, false]) {
+      if (markerForm(text, comments, others).includes(wanted)) return true;
+    }
+  }
+  return false;
 }
 
 /**

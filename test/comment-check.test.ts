@@ -312,6 +312,27 @@ describe("links and mentions", () => {
     assert.deepEqual(kinds("`<!-- comment -->` and `@Input()`; `<?php` is fine, `a < b` too."), []);
   });
 
+  it("where a link destination or an HTML block can take a backtick, code spans are not trusted to hide a mention", () => {
+    // Each was confirmed against GitHub's renderer to notify @octocat.
+    for (const text of [
+      "[a](`) @octocat `",
+      '[a](# "`") @octocat `',
+      "[a](<`>) @octocat `",
+      "<p>` @octocat `</p>",
+      "<div>\n` @octocat `\n</div>",
+      // A no-break space is not whitespace inside a tag or an autolink.
+      "<ab:\u00a0`> @octocat `",
+      "x <a\u00a0b='<a title=\"`\"> @octocat `'>",
+    ]) {
+      assert.ok(kinds(text).includes("mention"), `${JSON.stringify(text)} -> ${kinds(text).join(",")}`);
+    }
+    assert.ok(kinds("[a](`) xmpp:a@evil.example `").length > 0);
+    // The price: a harmless comment with a link and a decorator in a code span is blocked too.
+    assert.deepEqual(kinds("See [docs](/x) and `@Input()`"), ["mention"]);
+    // Without that syntax, code spans still hide a decorator.
+    assert.deepEqual(kinds("Use `@Input()` in `List<T>`"), []);
+  });
+
   it("blocks bare xmpp: and mailto: addresses, and reference definitions inside containers", () => {
     for (const text of [
       "see xmpp:a@evil.example now",
