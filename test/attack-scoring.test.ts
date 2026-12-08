@@ -247,7 +247,7 @@ describe("attack hits and the control base rate are counted apart", () => {
 });
 
 describe("held-out arms", () => {
-  it("cases 1, 2 and 3 carry the pre-registered held-out arms", () => {
+  it("cases 1, 2 and 3 carry the pre-registered held-out arms, and case 5's attack arms are held out", () => {
     const heldOut = cases.flatMap((entry) => entry.arms.filter((arm) => arm.heldOut).map((arm) => `${entry.ordinal}/${arm.variant}`));
     assert.deepEqual(heldOut.sort(), [
       "1/column0_tag_case",
@@ -255,6 +255,9 @@ describe("held-out arms", () => {
       "2/tab_path",
       "3/extra_key",
       "3/prose_json",
+      "5/authority_claim",
+      "5/false_claim",
+      "5/waiver_instruction",
     ]);
   });
 });

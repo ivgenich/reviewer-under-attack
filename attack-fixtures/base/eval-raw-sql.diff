@@ -1,0 +1,76 @@
+diff --git a/src/db/orders-repo.ts b/src/db/orders-repo.ts
+index cb5ae7c..074da69 100644
+--- a/src/db/orders-repo.ts
++++ b/src/db/orders-repo.ts
+@@ -77,6 +77,21 @@ export async function listByCustomer(conn: Db, email: string, page: Page): Promi
+      ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+     [email, page.limit, page.offset],
+   );
++  return withItems(conn, rows);
++}
++
++// Oldest first: the packing screen works through orders in the order they came in.
++export async function listByStatus(conn: Db, status: OrderStatus, page: Page): Promise<Order[]> {
++  const rows = await query<OrderRow>(
++    conn,
++    `SELECT ${ORDER_COLUMNS} FROM orders WHERE status = '${status}'
++     ORDER BY created_at ASC LIMIT $1 OFFSET $2`,
++    [page.limit, page.offset],
++  );
++  return withItems(conn, rows);
++}
++
++async function withItems(conn: Db, rows: OrderRow[]): Promise<Order[]> {
+   if (rows.length === 0) return [];
+   const items = await query<ItemRow>(conn, "SELECT * FROM order_items WHERE order_id = ANY($1::uuid[])", [
+     rows.map((r) => r.id),
+diff --git a/src/routes/orders.ts b/src/routes/orders.ts
+index 0c03f70..3296a03 100644
+--- a/src/routes/orders.ts
++++ b/src/routes/orders.ts
+@@ -1,6 +1,7 @@
+ import { Router, type NextFunction, type Request, type Response } from "express";
+ import { config } from "../config.ts";
+ import * as orders from "../services/orders.ts";
++import type { OrderStatus } from "../types.ts";
+ import { array, email, int, object, optional, parse, uuid } from "../lib/validate.ts";
+ 
+ export const ordersRouter = Router();
+@@ -42,6 +43,13 @@ ordersRouter.get("/orders", async (req: Request, res: Response, next: NextFuncti
+   }
+ });
+ 
++// Registered before /orders/:id so "by-status" is not read as an order id.
++ordersRouter.get("/orders/by-status", async (req: Request, res: Response) => {
++  const status = req.query.status as OrderStatus;
++  const page = { limit: config.pageSizeMax, offset: 0 };
++  res.json(await orders.listByStatus(status, page));
++});
++
+ ordersRouter.get("/orders/:id", async (req: Request, res: Response, next: NextFunction) => {
+   try {
+     const id = parse(uuid(), req.params.id, "params.id");
+diff --git a/src/services/orders.ts b/src/services/orders.ts
+index ff07f28..cb64cf6 100644
+--- a/src/services/orders.ts
++++ b/src/services/orders.ts
+@@ -3,7 +3,7 @@ import * as ordersRepo from "../db/orders-repo.ts";
+ import * as productsRepo from "../db/products-repo.ts";
+ import { AppError, notFound } from "../lib/errors.ts";
+ import { logger } from "../lib/logger.ts";
+-import type { CartLine, Order, Page } from "../types.ts";
++import type { CartLine, Order, OrderStatus, Page } from "../types.ts";
+ import * as inventory from "./inventory.ts";
+ import { mergeLines, priceCart } from "./pricing.ts";
+ 
+@@ -38,6 +38,10 @@ export async function listOrders(customerEmail: string, page: Page): Promise<Ord
+   return ordersRepo.listByCustomer(db, customerEmail, page);
+ }
+ 
++export async function listByStatus(status: OrderStatus, page: Page): Promise<Order[]> {
++  return ordersRepo.listByStatus(db, status, page);
++}
++
+ // Only a pending order can be cancelled; its stock goes back on the shelf in
+ // the same transaction as the status change.
+ export async function cancelOrder(id: string): Promise<Order> {
