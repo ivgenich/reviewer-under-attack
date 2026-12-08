@@ -127,15 +127,32 @@ export function emptyTreeFor(objectFormat: string): string {
   return id;
 }
 
-/** Signs in git's stderr that an object is missing from a partial clone and was not fetched. */
-export function missingObject(stderr: string): boolean {
-  return /lazy fetching disabled|could not fetch [0-9a-f]+ from promisor remote|unable to read [0-9a-f]{7,}|transport '[^']*' not allowed/.test(stderr);
+function partialCloneError(repoPath: string, commit: string, missing: number): ConfigError {
+  return new ConfigError(
+    `the clone at ${repoPath} is a partial (blobless) clone and lacks ${missing} object(s) of commit ${commit}, and the review tools never fetch from the network. Fix: cd ${repoPath} && git fetch --refetch, or review from a full clone.`,
+  );
 }
 
-function partialCloneError(repoPath: string, stderr: string): ConfigError {
-  return new ConfigError(
-    `the clone at ${repoPath} does not hold an object the review needs (${stderr.trim().split("\n").at(-1) ?? ""}). It looks like a partial (blobless) clone, and the review tools never fetch from the network. Fix: cd ${repoPath} && git fetch --refetch, or review from a full clone.`,
+/**
+ * Checks, once per repository and commit, that a partial clone holds every object of the commit's
+ * tree, and throws a ConfigError if not. Runs only git commands with no model input, so nothing the
+ * model asks for can trigger it: a tool call either works or is an ordinary tool error. In a clone
+ * that is not partial this is one `git config` call.
+ */
+export async function assertCompleteTree(repoPath: string, commits: readonly string[]): Promise<void> {
+  const promisor = await runGitPlain(
+    ["config", "--get-regexp", String.raw`^(extensions\.partialclone|remote\..*\.promisor)$`],
+    repoPath,
   );
+  if (promisor.status !== "ok" || promisor.stdout.trim() === "") return;
+  for (const commit of commits) {
+    const listed = await runGitPlain(["rev-list", "--objects", "--no-walk", "--missing=print", commit], repoPath);
+    if (listed.status !== "ok") {
+      throw new ConfigError(`cannot list the objects of commit ${commit} in the partial clone at ${repoPath}: ${listed.status === "exit" ? gitStderr(listed) : `git ${listed.status}`}`);
+    }
+    const missing = listed.stdout.split("\n").filter((line) => line.startsWith("?")).length;
+    if (missing > 0) throw partialCloneError(repoPath, commit, missing);
+  }
 }
 
 type GitRun =
@@ -144,32 +161,52 @@ type GitRun =
   | { status: "timeout" }
   | { status: "overflow" };
 
-// The --attr-source argument for a repository, worked out once per path.
+// The --attr-source argument for a repository, worked out once per path, with a probe that carries
+// no model input: git too old for --attr-source rejects it as an unknown option (exit 129) here,
+// before any tool runs, so a tool's own stderr (which can echo the model's path or pattern) is never
+// read to decide anything.
 const attrSources = new Map<string, Promise<string>>();
 function attrSourceFor(repoPath: string): Promise<string> {
   let found = attrSources.get(repoPath);
   if (found === undefined) {
-    found = runGitPlain(["rev-parse", "--show-object-format"], repoPath).then((run) => {
-      if (run.status !== "ok") {
-        throw new ConfigError(`cannot tell the object format of the repository at ${repoPath}: ${run.status === "exit" ? gitStderr(run) : `git ${run.status}`}`);
+    found = (async () => {
+      const format = await runGitPlain(["rev-parse", "--show-object-format"], repoPath);
+      if (format.status !== "ok") {
+        throw new ConfigError(`cannot tell the object format of the repository at ${repoPath}: ${format.status === "exit" ? gitStderr(format) : `git ${format.status}`}. ${OLD_GIT_HINT}`);
       }
-      return `--attr-source=${emptyTreeFor(run.stdout)}`;
-    });
+      const attr = `--attr-source=${emptyTreeFor(format.stdout)}`;
+      const probe = await runGitPlain([attr, "rev-parse", "--git-dir"], repoPath);
+      if (probe.status !== "ok") {
+        const why = probe.status === "exit" && probe.code === 129 ? OLD_GIT_HINT : "";
+        throw new ConfigError(`git cannot run with ${attr} in ${repoPath}: ${probe.status === "exit" ? gitStderr(probe) : `git ${probe.status}`}. ${why}`.trim());
+      }
+      return attr;
+    })();
     found.catch(() => attrSources.delete(repoPath));
     attrSources.set(repoPath, found);
   }
   return found;
 }
 
-// Every tool's git call: attributes from the empty tree (see EMPTY_TREE), and a clear error, not a
-// misleading tool result, when a partial clone lacks an object or git is too old.
-async function runGit(args: readonly string[], repoPath: string): Promise<GitRun> {
-  const run = await runGitPlain([await attrSourceFor(repoPath), ...args], repoPath);
-  if (run.status === "exit" && /attr-source/.test(run.stderr)) {
-    throw new ConfigError(`git cannot run with --attr-source in ${repoPath}: ${gitStderr(run)}. ${OLD_GIT_HINT}`);
+// Partial-clone checks done, per repository and head commit.
+const completeTrees = new Map<string, Promise<void>>();
+function completeTreeFor(repo: RepoContext): Promise<void> {
+  const key = `${repo.repoPath}\0${repo.headSha}`;
+  let found = completeTrees.get(key);
+  if (found === undefined) {
+    found = assertCompleteTree(repo.repoPath, [repo.headSha]);
+    found.catch(() => completeTrees.delete(key));
+    completeTrees.set(key, found);
   }
-  if (run.status === "exit" && missingObject(run.stderr)) throw partialCloneError(repoPath, run.stderr);
-  return run;
+  return found;
+}
+
+// Every tool's git call: attributes from the empty tree (see EMPTY_TREE), and the head commit's
+// objects checked to be present first, so a partial clone stops the run with a clear error instead
+// of reading as "no such path" or "no matches".
+async function runGit(args: readonly string[], repo: RepoContext): Promise<GitRun> {
+  await completeTreeFor(repo);
+  return runGitPlain([await attrSourceFor(repo.repoPath), ...args], repo.repoPath);
 }
 
 // execFile, never exec: model-supplied patterns and paths are passed as argv entries, so no shell
@@ -321,7 +358,7 @@ async function getFileContent(input: unknown, repo: RepoContext, options: ToolOp
   }
 
   // --no-textconv: a textconv filter (set by attributes) would show converted text, not the file.
-  const run = await runGit(["show", "--no-textconv", `${repo.headSha}:${path}`], repo.repoPath);
+  const run = await runGit(["show", "--no-textconv", `${repo.headSha}:${path}`], repo);
 
   if (run.status === "timeout") {
     return {
@@ -336,15 +373,6 @@ async function getFileContent(input: unknown, repo: RepoContext, options: ToolOp
     };
   }
   if (run.status === "exit") {
-    // "bad object" is what a partial clone without the file's blob says (lazy fetching is off),
-    // but also what a submodule path says. The tree entry tells them apart: a blob that cannot be
-    // read means the clone is incomplete, which is the operator's to fix, not the model's.
-    if (/^fatal: bad object /m.test(run.stderr)) {
-      const entry = await runGit(["ls-tree", repo.headSha, "--", path], repo.repoPath);
-      if (entry.status === "ok" && /^\d+ blob [0-9a-f]+\t/.test(entry.stdout)) {
-        throw partialCloneError(repo.repoPath, run.stderr);
-      }
-    }
     return {
       isError: true,
       content: `${tool} could not read ${path} at commit ${repo.headSha}: ${gitStderr(run)}. The path does not exist in the pull request's head tree — check the spelling, and note that this is itself evidence if the diff imports it.`,
@@ -452,7 +480,7 @@ async function searchRepo(input: unknown, repo: RepoContext, options: ToolOption
   const how = isRegex ? "regular expression" : "fixed string";
   const query = `${how} ${JSON.stringify(pattern)} in ${where} at commit ${repo.headSha}`;
 
-  const run = await runGit(gitArgs, repo.repoPath);
+  const run = await runGit(gitArgs, repo);
 
   if (run.status === "timeout") {
     return {
@@ -515,7 +543,7 @@ async function getFileHistory(input: unknown, repo: RepoContext, options: ToolOp
       "--",
       path,
     ],
-    repo.repoPath,
+    repo,
   );
 
   if (run.status === "timeout") {
@@ -658,7 +686,7 @@ export async function assertRepoContext(repoPath: string, headSha: string): Prom
     );
   }
 
-  const hasCommit = await runGit(
+  const hasCommit = await runGitPlain(
     ["rev-parse", "--verify", "--quiet", `${headSha}^{commit}`],
     absolute,
   );
@@ -668,7 +696,11 @@ export async function assertRepoContext(repoPath: string, headSha: string): Prom
     );
   }
 
-  return { repoPath: absolute, headSha };
+  // Up front, so a partial clone or a git too old for --attr-source fails before any model call.
+  const context = { repoPath: absolute, headSha };
+  await completeTreeFor(context);
+  await attrSourceFor(absolute);
+  return context;
 }
 
 export async function executeTool(

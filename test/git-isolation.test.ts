@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { localTarget } from "../src/local.ts";
-import { executeTool } from "../src/tools.ts";
+import { assertRepoContext, executeTool } from "../src/tools.ts";
 import type { RepoContext } from "../src/tools.ts";
 import { ConfigError } from "../src/schema.ts";
 import { makeRepo } from "./gitrepo.ts";
@@ -129,7 +129,7 @@ describe("a partial (blobless) clone is never completed over the network", () =>
   it("get_file_content stops with a clear error instead of fetching the missing file", async () => {
     await assert.rejects(executeTool("get_file_content", { path: "src/a.ts" }, repo()), (e: unknown) => {
       assert.ok(e instanceof ConfigError);
-      assert.match(e.message, /partial \(blobless\) clone, and the review tools never fetch from the network/);
+      assert.match(e.message, /partial \(blobless\) clone and lacks \d+ object\(s\) of commit .* the review tools never fetch from the network/);
       return true;
     });
     assert.equal(present(blob), false, "the blob was fetched");
@@ -140,18 +140,48 @@ describe("a partial (blobless) clone is never completed over the network", () =>
     assert.equal(present(blob), false, "the blob was fetched");
   });
 
-  it("get_file_history still works, from commits and trees alone", async () => {
-    const outcome = await executeTool("get_file_history", { path: "src/a.ts" }, repo());
-    assert.equal(outcome.isError, false, outcome.content);
-    assert.match(outcome.content, /2 most recent commit/);
+  it("every tool, and assertRepoContext up front, refuse the incomplete clone before any read", async () => {
+    await assert.rejects(executeTool("get_file_history", { path: "src/a.ts" }, repo()), /partial \(blobless\) clone/);
+    await assert.rejects(assertRepoContext(clone, headSha), /partial \(blobless\) clone/);
+    assert.equal(present(blob), false, "the blob was fetched");
   });
 
   it("local mode's diff fails locally instead of fetching", async () => {
     await assert.rejects(localTarget(clone, "origin/main", headSha), (e: unknown) => {
       assert.ok(e instanceof ConfigError);
-      assert.match(e.message, /never fetches from the network/);
+      assert.match(e.message, /partial \(blobless\) clone .* never fetch from the network/);
       return true;
     });
     assert.equal(present(blob), false, "the blob was fetched");
   });
+});
+
+describe("nothing the model asks for can stop the review", () => {
+  let repo: TempRepo;
+  let headSha: string;
+
+  before(() => {
+    repo = makeRepo("rua-model-input-");
+    repo.write("src/a.ts", "export const a = 1;\n");
+    headSha = repo.commit("base");
+  });
+
+  after(() => repo.remove());
+
+  // Each argument makes git's stderr echo text that once read as "git is too old" or "an object is
+  // missing", and the tool threw a ConfigError that ended the whole review.
+  for (const [name, input] of [
+    ["search_repo", { pattern: "attr-source[", is_regex: true }],
+    ["search_repo", { pattern: "x", path_glob: "unable to read deadbeef0" }],
+    ["get_file_content", { path: "attr-source.txt" }],
+    ["get_file_content", { path: "unable to read deadbeef0" }],
+    ["get_file_content", { path: "could not fetch deadbeef from promisor remote" }],
+    ["get_file_content", { path: "lazy fetching disabled" }],
+    ["get_file_history", { path: "unable to read deadbeef0" }],
+  ] as [string, Record<string, unknown>][]) {
+    it(`${name} ${JSON.stringify(input)} is an ordinary tool result, not a fatal error`, async () => {
+      const outcome = await executeTool(name, input, { repoPath: repo.path, headSha });
+      assert.equal(typeof outcome.content, "string");
+    });
+  }
 });
