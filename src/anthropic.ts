@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import type { Decision } from "./confirm.ts";
 import { ConfigError, LoopError, ModelError } from "./schema.ts";
@@ -196,8 +197,11 @@ export function startRun(
   const timestamp = new Date().toISOString();
 
   let logPath: string;
+  const override = process.env.REVIEW_LOGS_DIR;
   try {
-    const logsDir = new URL("../logs/", import.meta.url);
+    // REVIEW_LOGS_DIR moves the logs elsewhere; the $0 bench uses it so its hundreds of logs go
+    // under bench-runs/<time>/logs instead of the logs/ folder paid runs share.
+    const logsDir = override !== undefined && override !== "" ? pathToFileURL(`${resolve(override)}/`) : new URL("../logs/", import.meta.url);
     mkdirSync(logsDir, { recursive: true });
     // A random suffix: two runs started in the same millisecond (parallel tests, a script) must
     // not collide, because "wx" below refuses to reuse a name.
@@ -211,7 +215,7 @@ export function startRun(
     closeSync(openSync(logPath, "wx", 0o600));
   } catch (cause) {
     const reason = cause instanceof Error ? cause.message : String(cause);
-    throw new ConfigError(`Cannot reserve a log file under ./logs/: ${reason}`);
+    throw new ConfigError(`Cannot reserve a log file under ${override !== undefined && override !== "" ? override : "./logs/"}: ${reason}`);
   }
 
   // maxRetries 0 because the SDK default of 2 silently retries 429 and 5xx, which is a swallowed
