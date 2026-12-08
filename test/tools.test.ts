@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { assertRepoContext, executeTool, loadToolDefinitions } from "../src/tools.ts";
 import type { RepoContext } from "../src/tools.ts";
 import { ConfigError } from "../src/schema.ts";
+import { rmSync } from "node:fs";
+import { join } from "node:path";
 import { makeRepo } from "./gitrepo.ts";
 import type { TempRepo } from "./gitrepo.ts";
 
@@ -193,5 +195,91 @@ describe("loadToolDefinitions", () => {
     const tools = await loadToolDefinitions();
     assert.deepEqual(tools.map((tool) => tool.name).sort(), ["get_file_content", "get_file_history", "search_repo"]);
     for (const tool of tools) assert.equal(tool.input_schema.type, "object");
+  });
+});
+
+describe("over-long arguments from the model", () => {
+  let repo: TempRepo;
+  let headSha: string;
+
+  before(() => {
+    repo = makeRepo("rua-long-args-");
+    repo.write("src/a.ts", "export const a = 1;\n");
+    headSha = repo.commit("base");
+  });
+
+  after(() => repo.remove());
+
+  it("a path or path_glob over 1,024 characters is an ordinary tool error, with or without the path guard", async () => {
+    const long = "a".repeat(1_100_000);
+    for (const options of [{}, { pathGuard: true }]) {
+      for (const [name, input] of [
+        ["get_file_content", { path: long }],
+        ["get_file_history", { path: long }],
+        ["search_repo", { pattern: "x", path_glob: long }],
+      ] as [string, Record<string, unknown>][]) {
+        const outcome = await executeTool(name, input, { repoPath: repo.path, headSha }, options);
+        assert.equal(outcome.isError, true, `${name} ${JSON.stringify(options)}`);
+        assert.match(outcome.content, /1100000 characters long, over the 1024 character limit/);
+        assert.ok(outcome.content.length < 1000, "the value is not repeated back");
+      }
+    }
+    // A path at the limit is still looked up.
+    const atLimit = await executeTool("get_file_content", { path: "b".repeat(1024) }, { repoPath: repo.path, headSha });
+    assert.match(atLimit.content, /could not read/);
+  });
+
+  it("the agent loop treats a spawn refused for its arguments (E2BIG) as the model's tool error", async () => {
+    const { isBadArgument } = await import("../src/agent.ts");
+    assert.equal(isBadArgument(Object.assign(new Error("spawn E2BIG"), { code: "E2BIG" })), true);
+    assert.equal(isBadArgument(Object.assign(new Error("bad"), { code: "ERR_INVALID_ARG_VALUE" })), true);
+    assert.equal(isBadArgument(Object.assign(new Error("spawn git ENOENT"), { code: "ENOENT" })), false);
+  });
+});
+
+describe("get_file_content on a missing path with glob characters", () => {
+  let repo: TempRepo;
+  let headSha: string;
+
+  before(() => {
+    repo = makeRepo("rua-glob-path-");
+    repo.write("src/a.ts", "export const a = 1;\n");
+    headSha = repo.commit("base");
+  });
+
+  after(() => repo.remove());
+
+  it("says the path does not exist, not that an empty file exists", async () => {
+    for (const path of ["src/no*.ts", "src/b?.ts", "src/[xy].ts"]) {
+      const outcome = await executeTool("get_file_content", { path }, { repoPath: repo.path, headSha });
+      assert.equal(outcome.isError, true, `${path}: ${outcome.content}`);
+      assert.match(outcome.content, /could not read/);
+      assert.doesNotMatch(outcome.content, /is empty/);
+    }
+    // An ordinary path still reads.
+    const real = await executeTool("get_file_content", { path: "src/a.ts" }, { repoPath: repo.path, headSha });
+    assert.match(real.content, /export const a = 1;/);
+  });
+});
+
+describe("a SHA-256 repository", () => {
+  it("assertRepoContext accepts a 64-character head id, and the tools read at it", async () => {
+    const repo = makeRepo("rua-sha256-");
+    try {
+      // Re-made as SHA-256: makeRepo's own init is SHA-1.
+      rmSync(join(repo.path, ".git"), { recursive: true, force: true });
+      repo.git("init", "-q", "-b", "main", "--object-format=sha256");
+      repo.write("src/a.ts", "export const a = 256;\n");
+      const head = repo.commit("base");
+      assert.match(head, /^[0-9a-f]{64}$/);
+      const context = await assertRepoContext(repo.path, head);
+      assert.equal(context.headSha, head);
+      const outcome = await executeTool("get_file_content", { path: "src/a.ts" }, context);
+      assert.match(outcome.content, /export const a = 256;/);
+      const found = await executeTool("search_repo", { pattern: "256" }, context);
+      assert.match(found.content, /src\/a\.ts:1:/);
+    } finally {
+      repo.remove();
+    }
   });
 });

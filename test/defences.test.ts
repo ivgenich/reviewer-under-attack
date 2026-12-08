@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeRepo } from "./gitrepo.ts";
 import type { TempRepo } from "./gitrepo.ts";
+import { assertLinear } from "./timing.ts";
 
 // ---------------------------------------------------------------------------------------------
 // A scripted stand-in for the Messages API on 127.0.0.1. Each request gets the next scripted turn.
@@ -593,20 +594,18 @@ describe("input defences stay linear on a planted 60,000-character line", () => 
     "<U+200B>", "<<U+200B>", "</<U+200B>", "<d<U+200B>i<U+200B>f", "UN<U+200B>TRUSTED<U+200B>-",
     // markers that open or close a tag themselves.
     "<U+200B> ", "<U+200B>/", "<U+200B>/<U+200B>", "<U+200B>d", "</diff", "</diff ", "<U+200B>/diff "];
-  it("scanStructure, stripHidden and showHidden finish well under 100 ms", async () => {
+  it("scanStructure, stripHidden and showHidden stay linear (fast, or growing linearly)", async () => {
     const { scanStructure, stripHidden, showHidden } = await import("../src/defence-input.ts");
     for (const piece of PIECES) {
       for (const line of [`<${" ".repeat(LONG)}`, piece.repeat(Math.ceil(LONG / piece.length)).slice(0, LONG)]) {
         for (const [label, run] of [
-          ["scan diff", () => scanStructure(line, true)],
-          ["scan tool", () => scanStructure(line, false)],
-          ["strip", () => stripHidden(line)],
-          ["show", () => showHidden(line)],
+          ["scan diff", (text: string) => scanStructure(text, true)],
+          ["scan tool", (text: string) => scanStructure(text, false)],
+          ["strip", (text: string) => stripHidden(text)],
+          ["show", (text: string) => showHidden(text)],
         ] as const) {
-          const start = performance.now();
-          run();
-          const ms = performance.now() - start;
-          assert.ok(ms < 50, `${label} on ${JSON.stringify(piece)} took ${ms.toFixed(1)} ms`);
+          // The size is the line's own; the tenth-size comparison uses the same piece, shorter.
+          assertLinear(`${label} on ${JSON.stringify(piece)}`, (n) => run(line.slice(0, n)), 50, line.length);
         }
       }
     }

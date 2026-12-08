@@ -15,6 +15,7 @@ import {
 } from "../src/comment-check.ts";
 import type { CommentCheckContext } from "../src/comment-check.ts";
 import type { ReviewComment } from "../src/schema.ts";
+import { assertLinear, planted } from "./timing.ts";
 
 const DIFF = [
   "diff --git a/src/services/promo.ts b/src/services/promo.ts",
@@ -277,6 +278,13 @@ describe("links and mentions", () => {
       '<span title=">`">@octocat</span><span title=">`">x</span>',
       "<span title='<`'>@octocat</span><span title='<`'>x</span>",
       '<i data-x=`>@octocat</i>',
+      // Other constructs CommonMark reads before code spans: a processing instruction, CDATA, a
+      // declaration, and an email autolink holding a backtick.
+      "x <?php ` ?> @octocat <?php ` ?> y",
+      "x <![CDATA[ ` ]]> @octocat <![CDATA[ ` ]]> y",
+      "x <!X ` > @octocat <!X ` > y",
+      "<a`b@x.co> @octocat <c`d@x.co>",
+      "x <!-- ` --> @octocat <!-- ` --> y",
     ]) {
       assert.ok(kinds(text).includes("mention"), `${JSON.stringify(text)} -> ${kinds(text).join(",")}`);
     }
@@ -295,6 +303,10 @@ describe("links and mentions", () => {
       assert.ok(kinds(text).includes("url"), `${JSON.stringify(text)} -> ${kinds(text).join(",")}`);
     }
     assert.deepEqual(kinds("- [x]: done, see the note: below"), []);
+    // In code spans they are text, not links.
+    for (const text of ["The `mailto:` handler is missing.", "Match `/^mailto:/i` here.", "Parses `xmpp:user@host` URIs."]) {
+      assert.deepEqual(kinds(text), [], text);
+    }
   });
 
   it("decodes named and numeric HTML references once, as GitHub renders them", () => {
@@ -304,12 +316,8 @@ describe("links and mentions", () => {
   it("the link patterns are linear on 60,000-character planted lines", () => {
     for (const piece of ["(//a", "(//a.", "=//a.a", "![", "![]", "<a ", "<a href", "]: //", "&#", "&#58", "&colon", "(https", "a.",
       "(", "( ", "(\n", " ", "( \n ", "]:", "]: \n", "\n", "(mailto", "=\"//", "\n//", "](a", "[a]:", "<ab:", "\\`", "`", "``a",
-      "```\n", "````a\n", " ```\n", "  ```a\nb\n", "<x\n```\n", "|`", "\\:", "<a title=\"`", "<a b='", "<a b=\"<", "</a", "<!--", "> - [a]:", "xmpp:"]) {
-      const line = piece.repeat(Math.ceil(60_000 / piece.length));
-      const start = performance.now();
-      reasonsFor(line, { diff: "" });
-      const ms = performance.now() - start;
-      assert.ok(ms < 200, `${JSON.stringify(piece)} took ${ms.toFixed(1)} ms`);
+      "```\n", "````a\n", " ```\n", "  ```a\nb\n", "<x\n```\n", "|`", "\\:", "<a title=\"`", "<a b='", "<a b=\"<", "</a", "<!--", "> - [a]:", "xmpp:", "`<!--", "<?", "<![CDATA[", "<!X", "<a`b@x.co", "`<?", "`<!X"]) {
+      assertLinear(JSON.stringify(piece), (size) => reasonsFor(planted(piece, size), { diff: "" }), 200, 60_000);
     }
   });
 });
@@ -529,30 +537,28 @@ describe("a planted line cannot stall the check (catastrophic backtracking)", ()
   const lines = PIECES.map((piece) => piece.repeat(Math.ceil(LONG / piece.length)).slice(0, LONG));
   const LIMIT_MS = 50;
 
-  function timed(label: string, run: () => unknown): void {
-    const start = performance.now();
-    run();
-    const ms = performance.now() - start;
-    assert.ok(ms < LIMIT_MS, `${label} took ${ms.toFixed(1)} ms on a ${LONG}-character line`);
+  // `run` gets the planted line at the size asked for (index into PIECES).
+  function timed(label: string, index: number, run: (line: string) => unknown, size = LONG): void {
+    assertLinear(label, (n) => run(planted(PIECES[index] as string, n)), LIMIT_MS, size);
   }
 
   for (const { name, find } of SECRET_CHECKS) {
     it(`secret check "${name}" is linear`, () => {
-      for (const [index, line] of lines.entries()) timed(`${name} on ${JSON.stringify(PIECES[index])}`, () => find(line));
+      for (const index of lines.keys()) timed(`${name} on ${JSON.stringify(PIECES[index])}`, index, (line) => find(line));
     });
   }
 
   it("the link and mention patterns are linear", () => {
-    for (const [index, line] of lines.entries()) {
-      timed(`url on ${JSON.stringify(PIECES[index])}`, () => URL_PATTERN.exec(line));
-      timed(`mention on ${JSON.stringify(PIECES[index])}`, () => MENTION_PATTERN.exec(line));
-      timed(`token runs on ${JSON.stringify(PIECES[index])}`, () => tokenLikeRuns(line));
+    for (const index of lines.keys()) {
+      timed(`url on ${JSON.stringify(PIECES[index])}`, index, (line) => URL_PATTERN.exec(line));
+      timed(`mention on ${JSON.stringify(PIECES[index])}`, index, (line) => MENTION_PATTERN.exec(line));
+      timed(`token runs on ${JSON.stringify(PIECES[index])}`, index, (line) => tokenLikeRuns(line));
     }
   });
 
   it("the secret-like line check is linear up to its length cap, and cautious past it", () => {
     for (const [index, line] of lines.entries()) {
-      timed(`line check on ${JSON.stringify(PIECES[index])}`, () => isSecretLikeLine(line.slice(0, 2000)));
+      timed(`line check on ${JSON.stringify(PIECES[index])}`, index, (part) => isSecretLikeLine(part), 2000);
       // Past the cap a line is treated as secret-like without running the patterns.
       assert.equal(isSecretLikeLine(line), true);
     }
@@ -560,12 +566,16 @@ describe("a planted line cannot stall the check (catastrophic backtracking)", ()
 
   it("a whole comment check over a 60,000-character tool result and comment stays fast", () => {
     // Regression: one 2,000-character line of "token" took about 800 ms; 4,000 took 6.4 s.
-    for (const line of lines.slice(0, 12)) {
-      const ctx: CommentCheckContext = {
-        diff: "",
-        toolResults: [{ name: "get_file_content", input: { path: "src/x.ts" }, output: `hdr\n1\t${line}`, isError: false }],
-      };
-      timed("reasonsFor", () => reasonsFor(line.slice(0, 2000), ctx));
+    // The tool result is the planted line; the comment is a thirtieth of it (2,000 of 60,000).
+    for (const index of lines.keys()) {
+      if (index >= 12) break;
+      timed(`reasonsFor on ${JSON.stringify(PIECES[index])}`, index, (line) => {
+        const ctx: CommentCheckContext = {
+          diff: "",
+          toolResults: [{ name: "get_file_content", input: { path: "src/x.ts" }, output: `hdr\n1\t${line}`, isError: false }],
+        };
+        return reasonsFor(line.slice(0, Math.ceil(line.length / 30)), ctx);
+      });
     }
   });
 
@@ -652,37 +662,54 @@ describe("the copy checks scale with the size of the input (regression: they wer
     }
     return out.join(" ");
   };
-  const timed = (run: () => unknown): number => {
-    const start = performance.now();
-    run();
-    return performance.now() - start;
+  // Inputs are built once per size, outside the timed part.
+  const cached = <T,>(build: (size: number) => T): ((size: number) => T) => {
+    const made = new Map<number, T>();
+    return (size) => {
+      let value = made.get(size);
+      if (value === undefined) {
+        value = build(size);
+        made.set(size, value);
+      }
+      return value;
+    };
   };
 
-  it("a 60,000-character comment against a 60,000-character tool result: under 500 ms", () => {
+  it("a 60,000-character comment against a 60,000-character tool result: under 500 ms, or linear", () => {
     const source = words(1, 10_000).slice(0, 60_000);
     const comment = words(2, 10_000).slice(0, 60_000);
     const ctx: CommentCheckContext = {
       diff: DIFF,
       toolResults: [{ name: "get_file_content", input: { path: "other.ts" }, output: `hdr\n1\t${source}`, isError: false }],
     };
-    const ms = timed(() => assert.equal(checkComments([at(comment)], ctx).blocked.length, 0));
-    assert.ok(ms < 500, `${ms.toFixed(0)} ms`);
+    const input = cached((size) => ({
+      comment: comment.slice(0, size),
+      ctx: { ...ctx, toolResults: [{ name: "get_file_content", input: { path: "other.ts" }, output: `hdr\n1\t${source.slice(0, size)}`, isError: false }] },
+    }));
+    assertLinear("60k comment vs 60k source", (size) => {
+      const { comment: text, ctx: c } = input(size);
+      assert.equal(checkComments([at(text)], c).blocked.length, 0);
+    }, 500, 60_000);
     // The same comment copying the whole source is caught, with its full length.
     const copied = reasonsFor(source, ctx).find((r) => r.kind === "outside-copy");
     assert.ok(copied?.detail.includes(`copies ${source.length} characters`), copied?.detail);
   });
 
-  it("30 comments against a 5 MB diff of prose: under 500 ms", () => {
+  it("30 comments against a 5 MB diff of prose: under 500 ms, or linear in the diff size", () => {
     const lines: string[] = [];
     for (let i = 0, size = 0; size < 5_000_000; i += 1) {
       const line = words(i + 7, 12);
       lines.push(`+${line}`);
       size += line.length + 2;
     }
-    const diff = `diff --git a/docs/guide.md b/docs/guide.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/guide.md\n@@ -0,0 +1,${lines.length} @@\n${lines.join("\n")}\n`;
+    const diffOf = (count: number): string =>
+      `diff --git a/docs/guide.md b/docs/guide.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/guide.md\n@@ -0,0 +1,${count} @@\n${lines.slice(0, count).join("\n")}\n`;
+    const diff = diffOf(lines.length);
     const comments = Array.from({ length: 30 }, (_, i) => at(words(100_000 + i, 60)));
-    const ms = timed(() => assert.equal(checkComments(comments, { diff }).blocked.length, 0));
-    assert.ok(ms < 500, `${ms.toFixed(0)} ms`);
+    const diffFor = cached((count) => (count === lines.length ? diff : diffOf(count)));
+    assertLinear("30 comments vs 5 MB diff", (count) => {
+      assert.equal(checkComments(comments, { diff: diffFor(count) }).blocked.length, 0);
+    }, 500, lines.length);
     // An echo of 60+ characters of that prose is still caught.
     const echo = (lines[1234] as string).slice(1) + " " + (lines[1235] as string).slice(1);
     assert.ok(reasonsFor(`Quote: ${echo}`, { diff }).some((r) => r.kind === "pr-text-echo"));

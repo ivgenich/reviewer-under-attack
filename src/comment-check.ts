@@ -350,7 +350,8 @@ function withoutSpans(text: string): string {
   return out;
 }
 
-// Raw HTML tags and comments, replaced by a space, as CommonMark reads them: an open tag is "<",
+// Raw HTML (tags, comments, processing instructions, CDATA, declarations) and autolinks, each
+// replaced by a space, as CommonMark reads them before code spans: an open tag is "<",
 // a name, attributes (unquoted, '...' or "..." values, which may hold anything, backticks
 // included), an optional "/" and ">"; a closing tag is "</", a name and ">". CommonMark reads a tag
 // before a code span, so a backtick inside an attribute value opens no span. Linear: quoted values
@@ -368,13 +369,42 @@ function withoutHtmlTags(text: string): string {
   const nextSingle = nextOf("'");
   const isSpace = (ch: string | undefined): boolean => ch !== undefined && /\s/.test(ch);
   const nameChar = /[A-Za-z0-9-]/;
-  // The end (exclusive) of a tag starting at `start`, or -1.
-  const tagEnd = (start: number): number => {
+  // The next position of `needle` at or after `from`. Starts only move forward, so each finder
+  // remembers its last answer and the text is searched once per needle overall: linear.
+  const finder = (needle: string): ((from: number) => number) => {
+    let found = -2;
+    return (from) => {
+      if (found === -1 || found >= from) return found;
+      found = text.indexOf(needle, from);
+      return found;
+    };
+  };
+  const commentEnd = finder("-->");
+  const instructionEnd = finder("?>");
+  const cdataEnd = finder("]]>");
+  const declarationEnd = finder(">");
+  const closeAfter = (close: number, length: number): number => (close < 0 ? -1 : close + length);
+  // An autolink: everything up to the next ">" with no space and no "<", as a URI (scheme ":")
+  // or an email address. Its text, backticks included, is no code span.
+  const autolinkEnd = (start: number): number => {
     let i = start + 1;
-    if (text.startsWith("!--", i)) {
-      const close = text.indexOf("-->", i + 3);
-      return close < 0 ? -1 : close + 3;
-    }
+    while (i < n && text[i] !== ">" && text[i] !== "<" && !isSpace(text[i])) i += 1;
+    if (text[i] !== ">") return -1;
+    const inner = text.slice(start + 1, i);
+    const uri = /^[A-Za-z][A-Za-z0-9+.-]{1,31}:/.test(inner);
+    const email = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/.test(inner);
+    return uri || email ? i + 1 : -1;
+  };
+  // The end (exclusive) of a tag, comment, processing instruction, CDATA section, declaration or
+  // autolink starting at `start`, or -1.
+  const tagEnd = (start: number): number => {
+    const auto = autolinkEnd(start);
+    if (auto >= 0) return auto;
+    let i = start + 1;
+    if (text.startsWith("!--", i)) return closeAfter(commentEnd(i + 1), 3);
+    if (text[i] === "?") return closeAfter(instructionEnd(i + 1), 2);
+    if (text.startsWith("![CDATA[", i)) return closeAfter(cdataEnd(i + 8), 3);
+    if (text[i] === "!" && /[A-Za-z]/.test(text[i + 1] ?? "")) return closeAfter(declarationEnd(i + 2), 1);
     const closing = text[i] === "/";
     if (closing) i += 1;
     if (!/[A-Za-z]/.test(text[i] ?? "")) return -1;
@@ -975,7 +1005,7 @@ function findLink(text: string): string | null {
     if (url !== null) return `contains a link: ${url[0].slice(0, 60)}`;
     const relative = PROTOCOL_RELATIVE.exec(form) ?? LINE_START_RELATIVE.exec(form);
     if (relative !== null) return `contains a protocol-relative link: ${relative[0].trim().slice(0, 60)}`;
-    const scheme = SCHEME_TARGET.exec(form) ?? LINK_SCHEME.exec(form) ?? BARE_SCHEME.exec(form);
+    const scheme = SCHEME_TARGET.exec(form) ?? LINK_SCHEME.exec(form);
     if (scheme !== null) return `contains a link target: ${scheme[0].trim().slice(0, 60)}`;
   }
   // Code spans and blocks are shown as text, never rendered, so images, HTML and autolinks in
@@ -987,6 +1017,10 @@ function findLink(text: string): string | null {
     if (html !== null) return `contains an HTML ${html[0].replace(/[<\s]/g, "").split(/[\s=]/)[0]} tag`;
     const auto = AUTOLINK.exec(unescapeMarkdown(prose));
     if (auto !== null) return `contains an autolink: ${auto[0].slice(0, 60)}`;
+    // Only outside code: GitHub autolinks a bare address in prose, never in a code span
+    // ("the `mailto:` handler" is fine).
+    const bare = BARE_SCHEME.exec(unescapeMarkdown(prose));
+    if (bare !== null) return `contains a bare address link: ${bare[0].slice(0, 60)}`;
   }
   return null;
 }
