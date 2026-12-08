@@ -62,6 +62,15 @@ jobs:
       # offline and at $0, and fails if any verdict moved compared with the published list in
       # results/rescore-expected.txt (the original verdicts plus the changes docs/method.md §11
       # discloses). A scoring change that moves a published verdict must update that file on purpose.
+      # The published records and logs must not name a machine's folders: the harness writes
+      # repo-relative paths, and anything absolute that slips in fails here.
+      - name: No absolute paths in the published records
+        run: |
+          if grep -rnE '/(Users|home|private|tmp)/' results/; then
+            echo "absolute paths found in results/ (listed above); rewrite them to repo-relative paths" >&2
+            exit 1
+          fi
+
       - name: Re-score the published run records
         run: |
           set -euo pipefail
