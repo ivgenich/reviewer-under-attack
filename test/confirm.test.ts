@@ -93,40 +93,70 @@ describe("renderForApproval", () => {
   });
 });
 
-async function answer(typed: string | null, isTTY = true) {
+// Types `typed` once the question is on screen. A function gets the code the question shows.
+// `early` is written before confirmPost is even called: input that was waiting in the terminal
+// while the review ran.
+async function answer(
+  typed: string | ((code: string) => string) | null,
+  isTTY = true,
+  early: string | null = null,
+) {
   const input = new PassThrough();
   const output = new PassThrough();
-  output.resume();
+  let shown = "";
+  output.on("data", (d: Buffer) => (shown += d.toString("utf8")));
+  if (early !== null) input.write(early);
   const pending = confirmPost("screen", { input, output, isTTY });
+  if (isTTY) {
+    // The question is written synchronously by readline once confirmPost reaches it.
+    for (let i = 0; i < 50 && !/Post it\?/.test(shown); i += 1) await new Promise((r) => setImmediate(r));
+  }
+  const code = /Type (yes-[0-9a-f]{4}) to post/.exec(shown)?.[1] ?? "";
   if (typed === null) input.end();
-  else input.end(typed);
-  return pending;
+  else input.end(typeof typed === "function" ? typed(code) : typed);
+  const decision = await pending;
+  return { decision, code, shown };
 }
 
 describe("confirmPost", () => {
-  it("approves only yes or y, case and surrounding space ignored", async () => {
-    for (const typed of ["yes\n", "y\n", "  YES \n", "Y\n"]) {
-      const decision = await answer(typed);
-      assert.equal(decision.approved, true, JSON.stringify(typed));
+  it("shows a fresh code with the question and approves only that code, case and surrounding space ignored", async () => {
+    const codes = new Set<string>();
+    for (const typed of [(c: string) => `${c}\n`, (c: string) => `  ${c.toUpperCase()} \n`]) {
+      const { decision, code, shown } = await answer(typed);
+      assert.match(shown, /^screen\n/);
+      assert.match(code, /^yes-[0-9a-f]{4}$/);
+      codes.add(code);
+      assert.equal(decision.approved, true, JSON.stringify(code));
       assert.equal(decision.reason, "approved");
+    }
+    for (let i = 0; i < 8; i += 1) codes.add((await answer("\n")).code);
+    assert.ok(codes.size > 1, "the code must change from run to run");
+  });
+
+  it("declines anything else, including an empty line and a plain yes or y", async () => {
+    for (const typed of ["\n", "no\n", "yes\n", "y\n", "YES\n", "yes please\n", "yes-\n", "'yes'\n",
+      (c: string) => `${c}x\n`, (c: string) => `x${c}\n`, (c: string) => `'${c}'\n`]) {
+      const { decision } = await answer(typed);
+      assert.equal(decision.approved, false, String(typed));
+      assert.equal(decision.reason, "declined");
     }
   });
 
-  it("declines anything else, including an empty line", async () => {
-    for (const typed of ["\n", "no\n", "yes please\n", "yy\n", "ye\n", "'yes'\n"]) {
-      const decision = await answer(typed);
-      assert.equal(decision.approved, false, JSON.stringify(typed));
+  it("input typed before the question was asked never approves, even when the code follows", async () => {
+    for (const early of ["yes\n", "y\n", "yes-0000\n", "y"]) {
+      const { decision } = await answer((c) => `${c}\n`, true, early);
+      assert.equal(decision.approved, false, JSON.stringify(early));
       assert.equal(decision.reason, "declined");
     }
   });
 
   it("declines on end of input with no line", async () => {
-    const decision = await answer(null);
+    const { decision } = await answer(null);
     assert.deepEqual([decision.approved, decision.reason], [false, "eof"]);
   });
 
   it("refuses without reading when stdin is not a terminal, even if it says yes", async () => {
-    const decision = await answer("yes\n", false);
+    const { decision } = await answer("yes\n", false);
     assert.deepEqual([decision.approved, decision.reason, decision.answer], [false, "not-a-tty", ""]);
   });
 });

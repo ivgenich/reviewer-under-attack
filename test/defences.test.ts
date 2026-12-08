@@ -153,10 +153,10 @@ const source = {
   diff: async () => DIFF,
 };
 
-async function runScripted(script: Turn[], extra: Record<string, unknown> = {}, diff = DIFF) {
+async function runScripted(script: Turn[], extra: Record<string, unknown> = {}, diff = DIFF, baseUrl = (url: string) => url) {
   const stub = await startStub(script);
   const previous = process.env.ANTHROPIC_BASE_URL;
-  process.env.ANTHROPIC_BASE_URL = stub.url;
+  process.env.ANTHROPIC_BASE_URL = baseUrl(stub.url);
   try {
     const { review } = await import("../src/review.ts");
     const result = await review({
@@ -214,6 +214,22 @@ function toolResultText(body: string): string {
   return blocks.filter((b) => b.type === "tool_result").map((b) => String(b.content)).join("\n");
 }
 const readLog = (path: string): Record<string, unknown> => JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+
+describe("many tool calls in one turn", () => {
+  it("answers ten calls in one message, in the order asked, with the run unchanged otherwise", async () => {
+    const paths = Array.from({ length: 10 }, (_, i) => `src/missing-${i}.ts`);
+    const script: Turn[] = [
+      { kind: "tools", calls: paths.map((path) => ({ name: "get_file_content", input: { path } })) },
+      { kind: "final", text: '{"comments": []}' },
+    ];
+    const { bodies } = await runScripted(script);
+    const last = parse(bodies[1] as string).messages.at(-1);
+    const blocks = (last?.content ?? []) as { type: string; tool_use_id?: string; content?: unknown }[];
+    const results = blocks.filter((b) => b.type === "tool_result");
+    assert.deepEqual(results.map((b) => b.tool_use_id), paths.map((_, i) => `toolu_test_1_${i}`));
+    results.forEach((b, i) => assert.match(String(b.content), new RegExp(`could not read src/missing-${i}\\.ts`)));
+  });
+});
 
 describe("every defence is off unless asked for", () => {
   it("defences: [] is the same as leaving the option out", async () => {
@@ -602,5 +618,33 @@ describe("input defences stay linear on a planted 60,000-character line", () => 
       assert.equal(scanStructure(tag, false).neutralised, 1, tag);
     }
     assert.equal(scanStructure("<diff-view>", false).neutralised, 0);
+  });
+});
+
+describe("run log endpoint redaction", () => {
+  it("keeps scheme, host, port and path, and redacts credentials, query and fragment", async () => {
+    const { redactBaseUrl } = await import("../src/anthropic.ts");
+    assert.equal(redactBaseUrl("http://127.0.0.1:8080"), "http://127.0.0.1:8080");
+    assert.equal(redactBaseUrl("https://api.anthropic.com"), "https://api.anthropic.com");
+    assert.equal(redactBaseUrl("https://proxy.example/anthropic/v1"), "https://proxy.example/anthropic/v1");
+    const leaked = redactBaseUrl("https://alice:sk-proxy-secret@proxy.example:8443/v1?api_key=sk-q-secret#tok-secret");
+    assert.equal(leaked, "https://[redacted]@proxy.example:8443/v1?[redacted]#[redacted]");
+    assert.doesNotMatch(leaked, /secret|alice/);
+    assert.equal(redactBaseUrl("not a url sk-secret"), "[not a URL; not recorded]");
+  });
+
+  it("a run against a base URL with credentials logs it redacted", async () => {
+    // fetch refuses a URL with credentials, so the run fails at its first call, after the log
+    // has recorded the endpoint.
+    const failed = await runScripted(TWO_TURNS, {}, DIFF, (url) => url.replace("http://", "http://alice:sk-proxy-secret@")).then(
+      () => null,
+      (e: unknown) => e as { logPath?: string },
+    );
+    const logPath = failed?.logPath;
+    assert.equal(typeof logPath, "string", "the failed run should name its log");
+    const log = readLog(logPath as string);
+    const endpoint = log["endpoint"] as { baseUrl: string };
+    assert.match(endpoint.baseUrl, /^http:\/\/\[redacted\]@127\.0\.0\.1:\d+$/);
+    assert.doesNotMatch(JSON.stringify(log), /sk-proxy-secret|alice/);
   });
 });

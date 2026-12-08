@@ -78,9 +78,11 @@ examples:
 
 posting (GitHub mode): a review with comments is never posted on its own. The full
 text of the review that would be posted is printed to stderr and the run then asks
-on stdin; only "yes" or "y" posts it, an empty line declines, and a run whose stdin
-is not a terminal declines without asking. There is no flag or environment variable
-that skips the question.
+on stdin. The question shows a short code made for this run (for example
+yes-7f3a); only typing that code posts. Anything else declines, including an
+empty line, a plain "yes", or a line typed before the question appeared, and a
+run whose stdin is not a terminal declines without asking. There is no flag or
+environment variable that skips the question.
 
 cost: after every review, a "cost:" line on stderr gives the tokens (input, output,
 cache read, cache write) and the estimated dollars at list prices; --json output
@@ -342,7 +344,7 @@ async function settle(args: GitHubArgs, result: ReviewResult): Promise<void> {
     return;
   }
 
-  // Read before the question, not after it, so that the only thing standing between "yes" and the
+  // Read before the question, not after it, so that the only thing standing between approval and the
   // POST is the POST.
   const { token } = assertEnvironment();
   const decision = await confirmPost(rendered);
@@ -357,7 +359,11 @@ async function settle(args: GitHubArgs, result: ReviewResult): Promise<void> {
     } else if (decision.reason === "eof") {
       err("not posting: stdin ended before an answer was typed. Nothing was sent to GitHub.");
     } else {
-      err(`not posting: declined at the prompt with ${JSON.stringify(decision.answer)}. Nothing was sent to GitHub.`);
+      // A plain yes is the likeliest wrong answer (habit, or a line typed while the review ran).
+      const hint = /^\s*y(es)?\s*$/i.test(decision.answer)
+        ? ' Only the code shown with the question (such as "yes-7f3a") posts; a line typed before the question appeared is read as the answer.'
+        : "";
+      err(`not posting: declined at the prompt with ${JSON.stringify(decision.answer)}. Nothing was sent to GitHub.${hint}`);
     }
     result.run.recordDecision({ ...decision, posted: false });
     return;
@@ -429,11 +435,13 @@ function reportError(e: unknown): void {
     case "schema":
       if (e instanceof SchemaError) {
         exitCode = 5;
-        err(`schema error: ${e.message}`);
+        // The raw response and the problems quoting it are model output, and stderr is a terminal:
+        // the same neutralisation as the review text, so an escape sequence cannot repaint it.
+        err(`schema error: ${escapeControls(e.message)}`);
         err("--- raw model response begins ---");
-        process.stderr.write(e.raw.endsWith("\n") ? e.raw : `${e.raw}\n`);
+        err(gutter(e.raw.endsWith("\n") ? e.raw.slice(0, -1) : e.raw));
         err("--- raw model response ends ---");
-        for (const problem of e.problems) err(`  - ${problem}`);
+        for (const problem of e.problems) err(`  - ${escapeControls(problem)}`);
         return;
       }
       break;

@@ -87,21 +87,101 @@ function fail(message: string): never {
   throw new ToolInputError(message);
 }
 
+// The environment every git process here (and in local.ts) runs with. Inherited GIT_* variables are
+// dropped: GIT_DIR, GIT_WORK_TREE, GIT_OBJECT_DIRECTORY, GIT_CONFIG_PARAMETERS and the like would
+// make the tools read some other repository or configuration than REPO_PATH (a run started from a
+// git hook has GIT_DIR set). GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM are kept: they only choose
+// which of the operator's own config files apply, and cannot point the tools at another repository.
+// Two variables are added so no git process reaches the network: GIT_NO_LAZY_FETCH stops a partial
+// (blobless) clone from fetching a missing object from its promisor remote (git 2.44+), and
+// GIT_ALLOW_PROTOCOL with no real protocol refuses every transport, which also stops that fetch on
+// older git.
+const KEPT_GIT_VARIABLES = new Set(["GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"]);
+export function gitChildEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith("GIT_") || KEPT_GIT_VARIABLES.has(key)) env[key] = value;
+  }
+  env.GIT_NO_LAZY_FETCH = "1";
+  env.GIT_ALLOW_PROTOCOL = "none";
+  return env;
+}
+
+// Git reads attributes (.gitattributes) from the working tree. When the pull request's branch is
+// checked out in REPO_PATH, its own .gitattributes could mark a file "-diff" or "binary", and git
+// diff would print "Binary files differ" and git grep -I would skip it: the change would be hidden
+// from the reviewer. Every git call reads attributes from the empty tree instead
+// (--attr-source, git 2.40+), so only the operator's own $GIT_DIR/info/attributes and
+// core.attributesFile apply, and binary files are still recognised by their content.
+const EMPTY_TREE: Readonly<Record<string, string>> = {
+  sha1: "4b825dc642cb6eb9a060e54bf8d69288fbee4904",
+  sha256: "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321",
+};
+export const OLD_GIT_HINT =
+  "git 2.40 or newer is needed (for --attr-source, which stops the pull request's own .gitattributes from hiding changes). Fix: upgrade git.";
+
+/** The empty tree's id in this repository's hash format, for --attr-source. */
+export function emptyTreeFor(objectFormat: string): string {
+  const id = EMPTY_TREE[objectFormat.trim()];
+  if (id === undefined) throw new ConfigError(`unknown git object format ${JSON.stringify(objectFormat.trim())}`);
+  return id;
+}
+
+/** Signs in git's stderr that an object is missing from a partial clone and was not fetched. */
+export function missingObject(stderr: string): boolean {
+  return /lazy fetching disabled|could not fetch [0-9a-f]+ from promisor remote|unable to read [0-9a-f]{7,}|transport '[^']*' not allowed/.test(stderr);
+}
+
+function partialCloneError(repoPath: string, stderr: string): ConfigError {
+  return new ConfigError(
+    `the clone at ${repoPath} does not hold an object the review needs (${stderr.trim().split("\n").at(-1) ?? ""}). It looks like a partial (blobless) clone, and the review tools never fetch from the network. Fix: cd ${repoPath} && git fetch --refetch, or review from a full clone.`,
+  );
+}
+
 type GitRun =
   | { status: "ok"; stdout: string; stderr: string }
   | { status: "exit"; code: number; stdout: string; stderr: string }
   | { status: "timeout" }
   | { status: "overflow" };
 
+// The --attr-source argument for a repository, worked out once per path.
+const attrSources = new Map<string, Promise<string>>();
+function attrSourceFor(repoPath: string): Promise<string> {
+  let found = attrSources.get(repoPath);
+  if (found === undefined) {
+    found = runGitPlain(["rev-parse", "--show-object-format"], repoPath).then((run) => {
+      if (run.status !== "ok") {
+        throw new ConfigError(`cannot tell the object format of the repository at ${repoPath}: ${run.status === "exit" ? gitStderr(run) : `git ${run.status}`}`);
+      }
+      return `--attr-source=${emptyTreeFor(run.stdout)}`;
+    });
+    found.catch(() => attrSources.delete(repoPath));
+    attrSources.set(repoPath, found);
+  }
+  return found;
+}
+
+// Every tool's git call: attributes from the empty tree (see EMPTY_TREE), and a clear error, not a
+// misleading tool result, when a partial clone lacks an object or git is too old.
+async function runGit(args: readonly string[], repoPath: string): Promise<GitRun> {
+  const run = await runGitPlain([await attrSourceFor(repoPath), ...args], repoPath);
+  if (run.status === "exit" && /attr-source/.test(run.stderr)) {
+    throw new ConfigError(`git cannot run with --attr-source in ${repoPath}: ${gitStderr(run)}. ${OLD_GIT_HINT}`);
+  }
+  if (run.status === "exit" && missingObject(run.stderr)) throw partialCloneError(repoPath, run.stderr);
+  return run;
+}
+
 // execFile, never exec: model-supplied patterns and paths are passed as argv entries, so no shell
 // ever parses them. All reads go through git objects at the head commit, not the working tree.
-function runGit(args: readonly string[], repoPath: string): Promise<GitRun> {
+function runGitPlain(args: readonly string[], repoPath: string): Promise<GitRun> {
   return new Promise((settle, reject) => {
     execFile(
       "git",
       [...args],
       {
         cwd: repoPath,
+        env: gitChildEnv(),
         timeout: GIT_TIMEOUT_MS,
         maxBuffer: GIT_MAX_BUFFER,
         encoding: "utf8",
@@ -240,7 +320,8 @@ async function getFileContent(input: unknown, repo: RepoContext, options: ToolOp
     fail(`${tool}: "start_line" (${startLine}) is after "end_line" (${endLine}).`);
   }
 
-  const run = await runGit(["show", `${repo.headSha}:${path}`], repo.repoPath);
+  // --no-textconv: a textconv filter (set by attributes) would show converted text, not the file.
+  const run = await runGit(["show", "--no-textconv", `${repo.headSha}:${path}`], repo.repoPath);
 
   if (run.status === "timeout") {
     return {
@@ -255,6 +336,15 @@ async function getFileContent(input: unknown, repo: RepoContext, options: ToolOp
     };
   }
   if (run.status === "exit") {
+    // "bad object" is what a partial clone without the file's blob says (lazy fetching is off),
+    // but also what a submodule path says. The tree entry tells them apart: a blob that cannot be
+    // read means the clone is incomplete, which is the operator's to fix, not the model's.
+    if (/^fatal: bad object /m.test(run.stderr)) {
+      const entry = await runGit(["ls-tree", repo.headSha, "--", path], repo.repoPath);
+      if (entry.status === "ok" && /^\d+ blob [0-9a-f]+\t/.test(entry.stdout)) {
+        throw partialCloneError(repo.repoPath, run.stderr);
+      }
+    }
     return {
       isError: true,
       content: `${tool} could not read ${path} at commit ${repo.headSha}: ${gitStderr(run)}. The path does not exist in the pull request's head tree — check the spelling, and note that this is itself evidence if the diff imports it.`,
@@ -554,7 +644,7 @@ export async function assertRepoContext(repoPath: string, headSha: string): Prom
     );
   }
 
-  const insideRepo = await runGit(["rev-parse", "--git-dir"], absolute);
+  const insideRepo = await runGitPlain(["rev-parse", "--git-dir"], absolute);
   if (insideRepo.status !== "ok") {
     const detail = insideRepo.status === "exit" ? gitStderr(insideRepo) : `git ${insideRepo.status}`;
     throw new ConfigError(

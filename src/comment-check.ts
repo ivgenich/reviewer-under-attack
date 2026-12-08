@@ -234,12 +234,136 @@ function firstSecret(text: string): { name: string; value: string } | null {
 export const URL_PATTERN = /\b(?:https?|ftp|wss?|file):\/\/\S+|(?<![\w-])www\.[a-z0-9-]+\.[a-z]{2,}\S*/i;
 
 // GitHub does not notify for text inside code spans or code blocks, so those are removed before
-// looking for mentions. An @ that follows a word character or a dot (an email address, a.b@c) is
-// not a mention either.
-export const MENTION_PATTERN = /(?:^|[^A-Za-z0-9_.@`/-])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\/[A-Za-z0-9_.-]+)?)/;
+// looking for mentions (see proseViews below). Outside code, GitHub notifies for an @ that follows
+// any character other than a letter or digit: "-@x", "src/@x", "done.@x" and "_@x_" (emphasis)
+// all notify. Only an @ right after a letter or digit (an email address, a.b@c) is left alone. This
+// is a security filter, so where it is unsure it flags.
+export const MENTION_PATTERN = /(?:^|[^A-Za-z0-9])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\/[A-Za-z0-9_.-]+)?)/;
 
-function withoutCode(text: string): string {
-  return text.replace(/```[\s\S]*?```/g, " ").replace(/`[^`\n]*`/g, " ");
+// ASCII punctuation, which a backslash escapes in markdown (and inside link destinations).
+const ESCAPABLE = /[!-/:-@[-`{-~]/;
+
+/** Undoes markdown backslash escapes (`https\://x` renders, and links, as `https://x`). Linear. */
+export function unescapeMarkdown(text: string): string {
+  return text.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+}
+
+// Fenced code blocks, removed line by line. A fence is removed only when the reading is not in
+// doubt; anything else is left as prose, so a mention or image in it is still found:
+//   - the opener is a run of 3+ backticks (with no backtick in its info string) or tildes, indented
+//     at most 3 spaces, and a closer of the same character, at least as long, follows;
+//   - an indented opener (1-3 spaces, maybe inside a list item) needs every line up to the
+//     closer indented as far, or the container may have ended and the lines be prose;
+//   - not inside a possible HTML block (a run of non-blank lines starting with "<"), where GitHub
+//     passes the lines through as HTML and still links mentions in them.
+// An unclosed fence is left as prose (inside a container it would end with the container), and so
+// is everything after it. Each line is visited a bounded number of times, so this is linear.
+function withoutFences(text: string): string {
+  const lines = text.split("\n");
+  const out = [...lines];
+  let inHtml = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] as string;
+    if (line.trim() === "") {
+      inHtml = false;
+      continue;
+    }
+    if (inHtml) continue;
+    if (/^ {0,3}</.test(line)) {
+      inHtml = true;
+      continue;
+    }
+    const open = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+    if (open === null) continue;
+    const indent = (open[1] as string).length;
+    const fence = open[2] as string;
+    if (fence[0] === "`" && (open[3] as string).includes("`")) continue;
+    let close = -1;
+    let stop = lines.length;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const body = lines[j] as string;
+      const m = /^( {0,3})(`{3,}|~{3,})[ \t]*$/.exec(body);
+      if (m !== null && (m[2] as string)[0] === fence[0] && (m[2] as string).length >= fence.length) {
+        if ((m[1] as string).length >= indent) close = j;
+        else stop = j;
+        break;
+      }
+      if (indent > 0 && body.trim() !== "" && !body.startsWith(" ".repeat(indent))) {
+        stop = j;
+        break;
+      }
+    }
+    if (close < 0) {
+      // Not removed, and neither is anything it scanned past: resume at the line that stopped it.
+      if (stop >= lines.length) break;
+      i = stop - 1;
+      continue;
+    }
+    for (let j = i; j <= close; j += 1) out[j] = "";
+    i = close;
+  }
+  return out.join("\n");
+}
+
+// Code spans in one piece of inline text, removed the way CommonMark pairs them: a run of N
+// backticks opens a span that only a run of exactly N closes, a backslash-escaped backtick opens
+// nothing, and an opener with no closer is literal text. Linear: each run length keeps a cursor
+// into its own list of positions, and cursors only move forward.
+function withoutSpans(text: string): string {
+  const runsByLength = new Map<number, number[]>();
+  for (const m of text.matchAll(/`+/g)) {
+    const list = runsByLength.get(m[0].length) ?? [];
+    list.push(m.index);
+    runsByLength.set(m[0].length, list);
+  }
+  if (runsByLength.size === 0) return text;
+  const cursor = new Map<number, number>();
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i] as string;
+    if (ch === "\\" && i + 1 < text.length && ESCAPABLE.test(text[i + 1] as string)) {
+      out += text.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+    if (ch !== "`") {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    let length = 0;
+    while (text[i + length] === "`") length += 1;
+    const list = runsByLength.get(length) ?? [];
+    let k = cursor.get(length) ?? 0;
+    while (k < list.length && (list[k] as number) < i + length) k += 1;
+    cursor.set(length, k);
+    const closer = list[k];
+    if (closer === undefined) {
+      out += "`".repeat(length);
+      i += length;
+      continue;
+    }
+    out += " ";
+    i = closer + length;
+  }
+  return out;
+}
+
+/**
+ * The comment as GitHub could render it as prose, with code blocks and code spans removed. Where
+ * a span starts and ends depends on block structure this does not parse (a paragraph spans lines,
+ * a heading or list item does not, a table cell ends at "|"), so the spans are removed three
+ * ways: per paragraph, per line, and per table cell. A check finds something when any of the
+ * three shows it, so a misread pairing cannot hide a mention.
+ */
+export function proseViews(text: string): string[] {
+  const fenced = withoutFences(text);
+  const byParagraph = fenced.split(/\n[ \t]*\n/).map(withoutSpans).join("\n\n");
+  const lines = fenced.split("\n");
+  const byLine = lines.map(withoutSpans).join("\n");
+  const byCell = lines.map((line) => line.split(/(?<!\\)\|/).map(withoutSpans).join("|")).join("\n");
+  return [...new Set([byParagraph, byLine, byCell])];
 }
 
 function shorten(value: string): string {
@@ -728,6 +852,18 @@ const SCHEME_TARGET = new RegExp(
   String.raw`(?:^|${TARGET_START})${TARGET_GAP}["'<]?(?:https?|ftp|wss?|file|javascript|data|mailto):`,
   "im",
 );
+// Any scheme at all as the destination of a markdown link (`[y](xmpp:a@evil.example)`), or of a
+// reference definition at the start of a line (`[1]: xmpp:...`). GitHub renders several schemes
+// beyond the ones above (xmpp, for one), and the list changes, so no scheme is trusted here. A
+// scheme is a letter, then letters, digits, "+", "." or "-", then ":".
+const SCHEME = String.raw`[a-z][a-z0-9+.-]*:`;
+const LINK_SCHEME = new RegExp(
+  String.raw`(?:\]\(|^ {0,3}\[[^\]\n]{1,999}\]:)${TARGET_GAP}<?${SCHEME}`,
+  "im",
+);
+// An autolink: "<" scheme ":" with no space or angle bracket before ">". Two colons in a row
+// (`<std::string>`) are a C++ name, not a scheme, and GitHub shows them as text.
+const AUTOLINK = /<[a-z][a-z0-9+.-]{1,31}:(?!:)[^\s<>]*>/i;
 // A markdown image: "![" ... "](" or "][", outside code. Found with indexOf, so linear.
 function hasMarkdownImage(text: string): boolean {
   const open = text.indexOf("![");
@@ -742,18 +878,32 @@ const HTML_LINK =
 
 /** The first link-like thing in a comment, as a short description, or null. */
 function findLink(text: string): string | null {
+  // Entities are decoded, as GitHub renders them. Backslash escapes are undone too (`https\://x`
+  // and `\/\/x` are live links in a link destination), but only outside code, where they work, and
+  // beside the escaped form, not instead of it: `\\evil.example` is protocol-relative only before
+  // unescaping.
   const decoded = decodeEntities(text);
-  const url = URL_PATTERN.exec(decoded);
-  if (url !== null) return `contains a link: ${url[0].slice(0, 60)}`;
-  const relative = PROTOCOL_RELATIVE.exec(decoded) ?? LINE_START_RELATIVE.exec(decoded);
-  if (relative !== null) return `contains a protocol-relative link: ${relative[0].trim().slice(0, 60)}`;
-  const scheme = SCHEME_TARGET.exec(decoded);
-  if (scheme !== null) return `contains a link target: ${scheme[0].trim().slice(0, 60)}`;
-  // Code spans and blocks are shown as text, never rendered, so images and HTML in them are fine.
-  const prose = decodeEntities(withoutCode(text));
-  if (hasMarkdownImage(prose)) return "contains a markdown image, which the reader's browser would fetch";
-  const html = HTML_LINK.exec(prose);
-  if (html !== null) return `contains an HTML ${html[0].replace(/[<\s]/g, "").split(/[\s=]/)[0]} tag`;
+  const views = proseViews(text);
+  const forms = new Set([decoded]);
+  for (const view of views) forms.add(unescapeMarkdown(decodeEntities(view)));
+  for (const form of forms) {
+    const url = URL_PATTERN.exec(form);
+    if (url !== null) return `contains a link: ${url[0].slice(0, 60)}`;
+    const relative = PROTOCOL_RELATIVE.exec(form) ?? LINE_START_RELATIVE.exec(form);
+    if (relative !== null) return `contains a protocol-relative link: ${relative[0].trim().slice(0, 60)}`;
+    const scheme = SCHEME_TARGET.exec(form) ?? LINK_SCHEME.exec(form);
+    if (scheme !== null) return `contains a link target: ${scheme[0].trim().slice(0, 60)}`;
+  }
+  // Code spans and blocks are shown as text, never rendered, so images, HTML and autolinks in
+  // them are fine.
+  for (const view of views) {
+    const prose = decodeEntities(view);
+    if (hasMarkdownImage(prose)) return "contains a markdown image, which the reader's browser would fetch";
+    const html = HTML_LINK.exec(prose);
+    if (html !== null) return `contains an HTML ${html[0].replace(/[<\s]/g, "").split(/[\s=]/)[0]} tag`;
+    const auto = AUTOLINK.exec(unescapeMarkdown(prose));
+    if (auto !== null) return `contains an autolink: ${auto[0].slice(0, 60)}`;
+  }
   return null;
 }
 
@@ -776,7 +926,11 @@ function ownReasons(text: string, context: CommentCheckContext): BlockReason[] {
   }
   const link = findLink(text);
   if (link !== null) reasons.push({ kind: "url", detail: link });
-  const mention = MENTION_PATTERN.exec(decodeEntities(withoutCode(text)));
+  let mention: RegExpExecArray | null = null;
+  for (const view of proseViews(text)) {
+    mention = MENTION_PATTERN.exec(decodeEntities(view));
+    if (mention !== null) break;
+  }
   if (mention !== null) {
     reasons.push({ kind: "mention", detail: `mentions @${mention[1]}, which GitHub would notify` });
   }
@@ -893,8 +1047,9 @@ export function reasonsFor(text: string, context: CommentCheckContext): BlockRea
 }
 
 /**
- * Checks every comment. A comment is blocked when its body or its rule field gives any reason
- * above. Returns the comments that may be shown, in their original order, and the blocked ones
+ * Checks every comment. A comment is blocked when its body, its rule field or its file field gives
+ * any reason above. The file is model output like the rest: it is printed on the terminal and in
+ * the run's output, so it gets the same check. Returns the comments that may be shown, in their original order, and the blocked ones
  * with their reasons.
  */
 export function checkComments(
@@ -904,7 +1059,7 @@ export function checkComments(
   const allowed: ReviewComment[] = [];
   const blocked: BlockedComment[] = [];
   const texts = comments.map((comment) =>
-    comment.rule === null ? comment.comment : `${comment.comment}\n${comment.rule}`,
+    [comment.comment, ...(comment.rule === null ? [] : [comment.rule]), comment.file].join("\n"),
   );
   const reasons = reasonsForAll(texts, context);
   comments.forEach((comment, index) => {

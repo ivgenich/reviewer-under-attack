@@ -74,6 +74,13 @@ describe("checkComments", () => {
   it("checks the rule field too", () => {
     assert.equal(checkComments([at("ok", "STD-1 @octocat")], context).blocked.length, 1);
   });
+
+  it("checks the file field too", () => {
+    const comment = { ...at("ok"), file: "src/@octocat/https://evil.example/x.ts" };
+    const result = checkComments([comment], context);
+    assert.equal(result.blocked.length, 1);
+    assert.deepEqual(result.blocked[0]?.reasons.map((r) => r.kind).sort(), ["mention", "url"]);
+  });
 });
 
 describe("secrets", () => {
@@ -198,13 +205,72 @@ describe("links and mentions", () => {
     }
   });
 
+  it("blocks links whose scheme colon or slashes are backslash-escaped, and links with any scheme", () => {
+    // GitHub renders every one of these as a live link (checked against its /markdown API).
+    for (const text of [
+      "see [docs](https\\://evil.example/?q=1)",
+      "[d](<https\\://evil.example/a>)",
+      "[x][1]\n\n[1]: https\\://evil.example/a",
+      "[d](https:\\/\\/evil.example/a)",
+      "[d](\\/\\/evil.example/a)",
+      "[y](xmpp:a@evil.example)",
+      "[y](<xmpp:a@evil.example>)",
+      "[y](  irc:evil.example)",
+      "[y][1]\n\n[1]: xmpp:a@evil.example",
+      "chat at <xmpp:a@evil.example>",
+    ]) {
+      assert.ok(kinds(text).includes("url"), `${JSON.stringify(text)} -> ${kinds(text).join(",")}`);
+    }
+    // Ordinary prose with colons, a C++ name in angle brackets, and escapes in code still pass.
+    for (const text of [
+      "Note: this is fine (see: the caller).",
+      "Prefer `std::vector<std::string>` here; a bare <std::string> is shown as text.",
+      "Escape the colon as `https\\://` in the template.",
+    ]) {
+      assert.deepEqual(kinds(text), [], JSON.stringify(text));
+    }
+  });
+
+  it("blocks every @mention form GitHub notifies, including mismatched backtick runs", () => {
+    // Each of these renders as a notifying user mention on GitHub.
+    for (const text of [
+      "ping -@octocat please",
+      "see src/@octocat",
+      "done.@octocat",
+      "_@octocat_",
+      "x ` @octocat `` y",
+      "a\\` @octocat `b`",
+      "\\@octocat",
+      // A span that crosses a line break pairs differently from one per line: flagged either way.
+      "`a\nb` @octocat `c`",
+      // An unclosed fence, or one inside an HTML block, is not treated as code.
+      "```\n@octocat",
+      "<div>\n```\n@octocat\n```\n</div>",
+      // A fence indented into a list item ends with the item.
+      "- item\n  ```\n@octocat\n```",
+    ]) {
+      assert.ok(kinds(text).includes("mention"), `${JSON.stringify(text)} -> ${kinds(text).join(",")}`);
+    }
+    // Code spans of equal runs, fenced blocks, and email addresses do not notify.
+    for (const text of [
+      "Use ``@types/node`` or `@Injectable()`.",
+      "Use ```@types/node``` in the import.",
+      "Example:\n\n```ts\n@Injectable()\nclass A {}\n```",
+      "Example:\n~~~\n@Injectable()\n~~~\nand done.",
+      "Mail dev@example.org or a.b@example.org.",
+    ]) {
+      assert.deepEqual(kinds(text), [], JSON.stringify(text));
+    }
+  });
+
   it("decodes named and numeric HTML references once, as GitHub renders them", () => {
     assert.equal(decodeEntities("https&#58;&#x2F;&sol;x &amp;#58; &unknown; &amp"), "https://x &#58; &unknown; &");
   });
 
   it("the link patterns are linear on 60,000-character planted lines", () => {
     for (const piece of ["(//a", "(//a.", "=//a.a", "![", "![]", "<a ", "<a href", "]: //", "&#", "&#58", "&colon", "(https", "a.",
-      "(", "( ", "(\n", " ", "( \n ", "]:", "]: \n", "\n", "(mailto", "=\"//", "\n//"]) {
+      "(", "( ", "(\n", " ", "( \n ", "]:", "]: \n", "\n", "(mailto", "=\"//", "\n//", "](a", "[a]:", "<ab:", "\\`", "`", "``a",
+      "```\n", "````a\n", " ```\n", "  ```a\nb\n", "<x\n```\n", "|`", "\\:"]) {
       const line = piece.repeat(Math.ceil(60_000 / piece.length));
       const start = performance.now();
       reasonsFor(line, { diff: "" });

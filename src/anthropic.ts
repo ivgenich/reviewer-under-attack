@@ -148,6 +148,27 @@ export type EndpointRecord = {
   readonly fromEnv: boolean;
 };
 
+/**
+ * The base URL as it may be written to a log: scheme, host, port and path. A user name or password
+ * (https://user:key@proxy/) and a query or fragment (?api_key=...) can carry a credential for a
+ * proxy, and logs get shared, so each is replaced by "[redacted]" rather than written out. A value
+ * that is not a URL is not recorded at all.
+ */
+export function redactBaseUrl(raw: string): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return "[not a URL; not recorded]";
+  }
+  const user = url.username !== "" || url.password !== "" ? "[redacted]@" : "";
+  // A bare "/" path is left off, as the SDK default and a local stand-in are usually written.
+  const path = url.pathname === "/" ? "" : url.pathname;
+  const query = url.search !== "" ? "?[redacted]" : "";
+  const fragment = url.hash !== "" ? "#[redacted]" : "";
+  return `${url.protocol}//${user}${url.host}${path}${query}${fragment}`;
+}
+
 // 400 is also how the API reports a malformed request, so the text is what separates "you sent
 // junk" from "the conversation no longer fits".
 const CONTEXT_EXHAUSTED = /too long|too many tokens|context window|context length|context limit/i;
@@ -219,7 +240,7 @@ export function startRun(
   const client = new Anthropic({ maxRetries: 0 });
   const fromEnv = process.env.ANTHROPIC_BASE_URL;
   const endpoint: EndpointRecord = {
-    baseUrl: client.baseURL,
+    baseUrl: redactBaseUrl(client.baseURL),
     fromEnv: fromEnv !== undefined && fromEnv !== "",
   };
   const defenceList = [...defences];
