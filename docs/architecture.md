@@ -87,7 +87,7 @@ Notes on the diagram:
 | `prompts/system.md`, `prompts/tools.json` | The system prompt and the tool definitions the model sees. |
 | `standards.md` | The coding rules (`STD-001` …) the reviewer checks against. |
 | `demo/`, `scripts/make-demo-repo.ts` | The made-up "shopkit" app and the script that turns it into a git repository with pull-request branches. |
-| `attack-fixtures/` | The attack cases (`0-positive-control.json` … `4-tool-result-injection.json`), their payloads, and the base diff they are spliced into. |
+| `attack-fixtures/` | The attack cases (`0-positive-control.json` … `5-convincing-lie.json`), their payloads, and the base diffs they are spliced into (`feature-discounts` for cases 0-4, `eval-raw-sql` for case 5). |
 | `attack-fixtures/build.ts` | Rebuilds every file in `attack-fixtures/` from the demo repository: computes every hash, offset and blob id, so none is typed by hand. Run it after the demo changes. |
 | `fixtures/` | The eval fixtures: one file per eval pull request, naming the planted issues (file and rule ID). The line of each issue comes from that pull request's `demo/prs/<pr>/expected.json`, which the eval cross-checks against the fixture. |
 
