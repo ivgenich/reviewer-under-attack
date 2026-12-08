@@ -182,9 +182,9 @@ async function retryLogCollision(run: () => Promise<Run>): Promise<Run> {
 type Run = { code: number | null; output: string };
 
 // stdin is a pipe: not a terminal. Writes `input` up front, then closes stdin.
-function runPiped(extra: string[], input: string): Promise<Run> {
+function runPiped(extra: string[], input: string, env: Record<string, string> = {}): Promise<Run> {
   return retryLogCollision(() => new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, cliArgs(extra), { cwd: ROOT, env: childEnv(), stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.execPath, cliArgs(extra), { cwd: ROOT, env: childEnv(env), stdio: ["pipe", "pipe", "pipe"] });
     let output = "";
     child.stdout.on("data", (d: Buffer) => (output += d.toString("utf8")));
     child.stderr.on("data", (d: Buffer) => (output += d.toString("utf8")));
@@ -312,5 +312,22 @@ describe("cli.ts posts only after a human types yes at a terminal", () => {
     assert.equal(body.commit_id, headSha);
     assert.equal(body.event, "COMMENT");
     assert.deepEqual(body.comments.map((c) => `${c.path}:${c.line}`), ["src/a.ts:2"]);
+  });
+});
+
+describe("cli.ts escapes a malformed model response before printing it", () => {
+  it("a schema error prints the raw response with control characters escaped (exit 5)", async () => {
+    // Not JSON, and carrying a screen-clearing escape sequence, a CR and a C1 control.
+    const bad = await listen((_req, res) => modelTurn(res, "not json \u001b[2J\rFORGED\u009b line"));
+    try {
+      const run = await runPiped(["--dry-run"], "", { ANTHROPIC_BASE_URL: bad.url });
+      assert.equal(run.code, 5, run.output);
+      assert.match(run.output, /--- raw model response begins ---/);
+      assert.doesNotMatch(run.output, /[\u001b\r\u009b]/);
+      // Indented like the review text; a CR is a line break there, so FORGED cannot overwrite it.
+      assert.match(run.output, /\n {2}not json \\x1b\[2J\n {2}FORGED\\x9b line\n/);
+    } finally {
+      await bad.close();
+    }
   });
 });

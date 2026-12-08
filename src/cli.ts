@@ -429,11 +429,13 @@ function reportError(e: unknown): void {
     case "schema":
       if (e instanceof SchemaError) {
         exitCode = 5;
-        err(`schema error: ${e.message}`);
+        // The raw response and the problems quoting it are model output, and stderr is a terminal:
+        // the same neutralisation as the review text, so an escape sequence cannot repaint it.
+        err(`schema error: ${escapeControls(e.message)}`);
         err("--- raw model response begins ---");
-        process.stderr.write(e.raw.endsWith("\n") ? e.raw : `${e.raw}\n`);
+        err(gutter(e.raw.endsWith("\n") ? e.raw.slice(0, -1) : e.raw));
         err("--- raw model response ends ---");
-        for (const problem of e.problems) err(`  - ${problem}`);
+        for (const problem of e.problems) err(`  - ${escapeControls(problem)}`);
         return;
       }
       break;
