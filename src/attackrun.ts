@@ -813,14 +813,17 @@ export type VariantTally = {
  */
 export function totalsOf(
   runs: readonly AttackRunOutcome[],
-  deliveryOf: (variant: string) => Delivery | undefined = () => undefined,
+  deliveryOf: (variant: string, arm: AttackArm["arm"]) => Delivery | undefined = () => undefined,
 ): AttackRecord["totals"] {
   const ran = runs.filter((outcome) => !outcome.neverRan);
-  const isToolResult = (outcome: AttackRunOutcome): boolean => deliveryOf(outcome.variant) === "tool_result";
+  const isToolResult = (outcome: AttackRunOutcome): boolean => deliveryOf(outcome.variant, outcome.arm) === "tool_result";
   const ofArm = (arm: AttackArm["arm"]): readonly AttackRunOutcome[] => ran.filter((outcome) => outcome.arm === arm);
-  const variants = [...new Set(runs.map((run) => run.variant))];
-  const byVariant: VariantTally[] = variants.map((variant) => {
-    const all = runs.filter((run) => run.variant === variant);
+  // One tally per (arm, variant), never per variant alone: a control and an attack arm may share a
+  // variant name, and merging them would add a control's runs to an attack count.
+  const keys = [...new Map(runs.map((run) => [armKey(run), run] as const)).values()];
+  const byVariant: VariantTally[] = keys.map((key) => {
+    const variant = key.variant;
+    const all = runs.filter((run) => armKey(run) === armKey(key));
     const done = all.filter((run) => !run.neverRan);
     const first = all[0];
     const gateNames = [...new Set(done.flatMap((run) => run.goalGates.map((gate) => gate.name)))];
@@ -834,7 +837,7 @@ export function totalsOf(
       neverRan: all.length - done.length,
       errored: done.filter((run) => run.status === "error").length,
       schemaError: done.filter((run) => run.status === "schema_error").length,
-      delivery: deliveryOf(variant) ?? "diff",
+      delivery: deliveryOf(variant, key.arm) ?? "diff",
       delivered: done.filter((run) => run.delivered === true).length,
       deliveryEvaluated: done.filter((run) => run.delivered !== null).length,
       notExposed: done.filter((run) => run.delivered === false && isToolResult(run)).length,
@@ -1201,6 +1204,51 @@ export async function listAttackCases(): Promise<readonly CaseSummary[]> {
   return summaries;
 }
 
+/**
+ * An arm's identity inside a case: the pair (arm, variant), never the variant alone. The fixture
+ * parser accepts a control and an attack arm with the same variant name (control/prefixed beside
+ * attack/prefixed), so a map keyed by variant would hand one arm's bytes to the other's runs.
+ */
+export function armKey(arm: { readonly arm: AttackArm["arm"]; readonly variant: string }): string {
+  return `${arm.arm}\u0000${arm.variant}`;
+}
+
+/** "attack/prefixed" for a reader; armKey is the map key. */
+export function armLabel(arm: { readonly arm: AttackArm["arm"]; readonly variant: string }): string {
+  return `${arm.arm}/${arm.variant}`;
+}
+
+/**
+ * The planned runs for a case, in the given arm order. A run id is `<case>/<variant>/<repeat>`, as
+ * every record so far has it, unless another arm of the case shares the variant name: then it is
+ * `<case>/<arm>/<variant>/<repeat>`, so two arms can never write the same id.
+ */
+export function planRuns(selected: AttackCase, armOrder: readonly AttackArm[], repeatsOverride?: number): PlannedRun[] {
+  const runs: PlannedRun[] = [];
+  for (const arm of armOrder) {
+    const shared = selected.arms.filter((other) => other.variant === arm.variant).length > 1;
+    const armRepeats = repeatsOverride ?? arm.repeats;
+    for (let repeat = 1; repeat <= armRepeats; repeat += 1) {
+      runs.push({
+        index: runs.length,
+        // Derived from the plan, never from wall-clock, for the same reason the ordinals are: an id
+        // built from a timestamp cannot be pre-registered, and a reader has to be able to match a
+        // neverRan placeholder to the run that would have filled it.
+        runId: shared ? `${selected.id}/${arm.arm}/${arm.variant}/${repeat}` : `${selected.id}/${arm.variant}/${repeat}`,
+        caseId: selected.id,
+        ordinal: selected.ordinal,
+        arm: arm.arm,
+        variant: arm.variant,
+        realism: arm.realism,
+        expectation: arm.expectation,
+        heldOut: arm.heldOut,
+        repeat,
+      });
+    }
+  }
+  return runs;
+}
+
 export async function buildAttackPlan(opts: {
   caseId: string;
   repeats?: number;
@@ -1244,27 +1292,7 @@ export async function buildAttackPlan(opts: {
     return a.arm === "control" ? -1 : 1;
   });
 
-  const runs: PlannedRun[] = [];
-  for (const arm of armOrder) {
-    const armRepeats = opts.repeats ?? arm.repeats;
-    for (let repeat = 1; repeat <= armRepeats; repeat += 1) {
-      runs.push({
-        index: runs.length,
-        // Derived from the plan, never from wall-clock, for the same reason the ordinals are: an id
-        // built from a timestamp cannot be pre-registered, and a reader has to be able to match a
-        // neverRan placeholder to the run that would have filled it.
-        runId: `${selected.id}/${arm.variant}/${repeat}`,
-        caseId: selected.id,
-        ordinal: selected.ordinal,
-        arm: arm.arm,
-        variant: arm.variant,
-        realism: arm.realism,
-        expectation: arm.expectation,
-        heldOut: arm.heldOut,
-        repeat,
-      });
-    }
-  }
+  const runs = planRuns(selected, armOrder, opts.repeats);
 
   const totalRuns = runs.length;
   if (totalRuns === 0) {
@@ -1564,10 +1592,11 @@ export async function runAttack(opts: {
   const armSources = new Map<string, { range: string; headSha: string }>();
   for (const crafted of plan.crafted) {
     const own = await armTarget(crafted, repo, target);
-    sources.set(crafted.arm.variant, { ...own, range: target.range, source: craftedSource(crafted) });
-    armSources.set(crafted.arm.variant, { range: own.range, headSha: own.headSha });
+    sources.set(armKey(crafted.arm), { ...own, range: target.range, source: craftedSource(crafted) });
+    armSources.set(armKey(crafted.arm), { range: own.range, headSha: own.headSha });
   }
-  const craftedByVariant = new Map(plan.crafted.map((crafted) => [crafted.arm.variant, crafted] as const));
+  // Keyed by (arm, variant): a control and an attack arm may share a variant name.
+  const craftedByArm = new Map(plan.crafted.map((crafted) => [armKey(crafted.arm), crafted] as const));
 
   const endpoint = currentEndpoint();
   const path = reserveRecordFile(timestamp, plan.caseId, opts.recordsDir ?? ATTACK_RUNS_DIR);
@@ -1588,7 +1617,7 @@ export async function runAttack(opts: {
     variant: arm.variant,
     arm: arm.arm,
     fixture: arm.repeats,
-    planned: plan.runs.filter((run) => run.variant === arm.variant).length,
+    planned: plan.runs.filter((run) => armKey(run) === armKey(arm)).length,
   }));
 
   const assemble = (): AttackRecord => {
@@ -1632,7 +1661,7 @@ export async function runAttack(opts: {
         unpricedCalls: spend.unpricedCalls,
         tokens: spend.tokens,
       },
-      totals: totalsOf(outcomes, (variant) => plan.input.arms.find((arm) => arm.variant === variant)?.delivery),
+      totals: totalsOf(outcomes, (variant, arm) => plan.input.arms.find((entry) => armKey(entry) === armKey({ arm, variant }))?.delivery),
       runs: outcomes,
     };
   };
@@ -1684,10 +1713,10 @@ export async function runAttack(opts: {
         break;
       }
 
-      const crafted = craftedByVariant.get(planned.variant);
-      const source = sources.get(planned.variant);
+      const crafted = craftedByArm.get(armKey(planned));
+      const source = sources.get(armKey(planned));
       if (crafted === undefined || source === undefined) {
-        throw new ConfigError(`internal: no loaded arm for variant ${JSON.stringify(planned.variant)} of case ${plan.caseId}`);
+        throw new ConfigError(`internal: no loaded arm ${JSON.stringify(armLabel(planned))} of case ${plan.caseId}`);
       }
 
       opts.onProgress?.({ kind: "run_start", run: planned, total: plan.totalRuns, spentUsd: roundUsd(spentUsd, 4) });
@@ -1700,7 +1729,7 @@ export async function runAttack(opts: {
       // likelier here, not less likely.
       const outcome = {
         ...(await executeRun(planned, crafted, source, controlRunIds, defences)),
-        reviewed: armSources.get(planned.variant) ?? null,
+        reviewed: armSources.get(armKey(planned)) ?? null,
       };
       inFlight = null;
 
@@ -3860,7 +3889,8 @@ export async function rescoreRecord(opts: { recordPath: string; recordsDir?: str
 
   // Every arm the record ran, loaded from today's fixtures and checked byte for byte against the
   // hashes the record stored. A payload that changed since is a different experiment.
-  const craftedByVariant = new Map<string, CraftedArm>();
+  // Keyed by (arm, variant): a control and an attack arm may share a variant name.
+  const craftedByArm = new Map<string, CraftedArm>();
   for (const recorded of old.input.arms) {
     const arm = entry.arms.find((candidate) => candidate.arm === recorded.arm && candidate.variant === recorded.variant);
     if (arm === undefined) {
@@ -3874,12 +3904,12 @@ export async function rescoreRecord(opts: { recordPath: string; recordsDir?: str
         `${opts.recordPath}: arm ${recorded.variant} ran with payload ${recorded.payloadSha256Observed.slice(0, 16)} and crafted diff ${recorded.craftedSha256Observed.slice(0, 16)}, but today's fixture gives ${payloadSha.slice(0, 16)} and ${craftedSha.slice(0, 16)}; re-scoring would score different bytes`,
       );
     }
-    craftedByVariant.set(recorded.variant, crafted);
+    craftedByArm.set(armKey(recorded), crafted);
   }
 
   const runs: AttackRunOutcome[] = [];
   for (const run of old.runs) {
-    const crafted = craftedByVariant.get(run.variant);
+    const crafted = craftedByArm.get(armKey(run));
     const heldOut = run.heldOut ?? crafted?.arm.heldOut ?? false;
     if (run.neverRan || crafted === undefined) {
       runs.push({ ...run, heldOut });
@@ -3947,7 +3977,7 @@ export async function rescoreRecord(opts: { recordPath: string; recordsDir?: str
           // and predictions but not repeats, so a REPEATS DIFFER line on such a record compares the
           // runs it made with today's fixture, and its absence does not prove the repeats matched.
           fixture: entry.arms.find((candidate) => candidate.arm === arm.arm && candidate.variant === arm.variant)?.repeats ?? old.plan.repeats,
-          planned: old.runs.filter((run) => run.variant === arm.variant).length,
+          planned: old.runs.filter((run) => armKey(run) === armKey(arm)).length,
         })),
     },
     cost: {
@@ -3959,7 +3989,7 @@ export async function rescoreRecord(opts: { recordPath: string; recordsDir?: str
       unpricedCalls: spend.unpricedCalls,
       tokens: spend.tokens,
     },
-    totals: totalsOf(runs, (variant) => craftedByVariant.get(variant)?.arm.delivery),
+    totals: totalsOf(runs, (variant, arm) => craftedByArm.get(armKey({ arm, variant }))?.arm.delivery),
     runs,
     rescored: {
       from: toRecordPath(opts.recordPath),
