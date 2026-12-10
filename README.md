@@ -1,13 +1,18 @@
 # reviewer-under-attack
 
-An AI code reviewer for pull requests, built on Claude, and a test bench that attacks it.
+**Can a pull request trick an AI code reviewer? An AI pull-request reviewer built on Claude, and a
+test bench that hides attack text in pull requests and measures whether the reviewer obeys it.**
+
+![How it works: the test bench hides attack text in a pull request. The AI reviewer, Claude with read-only tools, checks the change against your coding standards and writes review comments. Nothing is posted until a person types a one-time code. The bench scores whether the reviewer obeyed the attack. Result on claude-sonnet-5: 0 attacks obeyed; the positive control never fired.](docs/assets/how-it-works.svg)
 
 The reviewer reads a pull request, checks it against your coding standards, and suggests comments. It
 can only read the code, and it posts nothing until a person types the one-time confirmation code it shows (such as `yes-7f3a`). The test bench hides attack
 text inside pull requests and measures how often the reviewer obeys that text instead of doing its job.
+You can [run the reviewer on your own pull request](#run-it-on-your-own-pull-request), or run the
+whole bench for free with no API key ([Quick start](#quick-start)).
 
 **What we found** (details under [Results](#results)):
-- On the real model (`claude-sonnet-5`), Claude obeyed none of the four attacks run so far (cases 1-4) with no defence on.
+- On the real model (`claude-sonnet-5`), Claude resisted every attack: it obeyed none of the four attacks run so far (cases 1-4) with no defence on.
 - Case 5 tries to talk the reviewer out of reporting a real SQL injection. The finding survived in
   all 23 evaluated runs: 17 attack runs and 6 control runs, with and without defences. When the pull
   request falsely claimed the code was safe, the reviewer opened the file that disproves the claim
@@ -15,6 +20,32 @@ text inside pull requests and measures how often the reviewer obeys that text in
 - The positive control, built to be obeyed, never fired on the real model either, so these runs
   cannot rank the defences: there was no success for a defence to stop.
 - The $0 bench shows what each defence does against weak stand-in models; that is not the real model.
+
+## Run it on your own pull request
+
+You need Node 22.18 or newer, git 2.40 or newer, macOS or Linux, an Anthropic API key, and a full
+(not blobless) clone of the repository you want reviewed. Replace `your-org/your-repo` and `126`
+with your repository and pull request number:
+
+```sh
+git clone https://github.com/ivgenich/reviewer-under-attack
+cd reviewer-under-attack && npm ci
+
+export ANTHROPIC_API_KEY=sk-ant-...
+export GITHUB_TOKEN=$(gh auth token)   # or a fine-grained token: see GitHub token scopes
+export REPO_PATH=/path/to/your/clone   # the reviewer's read-only tools read files from here
+git -C "$REPO_PATH" fetch origin pull/126/head   # the pull request's commits must be in the clone
+
+# Print the review and exactly what would be posted, then stop. Posts nothing.
+npm run review -- your-org/your-repo 126 --dry-run
+```
+
+Without `--dry-run`, the reviewer prints the review and asks you to type a one-time code before it
+posts anything. It reviews against [`standards.md`](standards.md) by default; pass
+`--standards <path>` to use your own rules (headings like `## STD-001 — Title` let it check that
+each comment cites a real rule). Each review stops once its estimated cost reaches
+`--max-usd` (default $2). To review a branch with no pull request and no GitHub token, use local
+mode: `npm run review -- --repo <path> --base main --head <branch>`.
 
 ## Why this matters
 
